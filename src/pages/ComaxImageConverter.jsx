@@ -210,7 +210,7 @@ export default function ComaxImageConverter({ onClose }) {
 
   const percent = total ? Math.round((processed / total) * 100) : 0;
   return (
-    <main className="comax-converter" dir="rtl">
+   
         <div className="modal-backdrop" dir="rtl">
     <div className="form-window picking-window comax-converter-window">
 
@@ -224,6 +224,7 @@ export default function ComaxImageConverter({ onClose }) {
           חזרה
         </button>
       </div>
+      <div className="comax-converter-content"></div>
       <p>בחירת תיקייה → המרה ל־JPG עד 195KB → שמירת ZIP אחד עם תיקיות המשנה.</p>
       {!supported && (
         <p className="comax-error">הדפדפן הזה אינו תומך בבחירת תיקייה ושמירת ZIP ישירה. פתחי את הפורטל ב־Chrome או Edge עדכני במחשב.</p>
@@ -242,8 +243,8 @@ export default function ComaxImageConverter({ onClose }) {
       <p aria-live="polite">{status}</p>
       {error && <p className="comax-error" role="alert">{error}</p>}
       <small>הקבצים נשארים במחשב. אל תסגור או תרענן את הדף במהלך ההמרה. קובצי BMP/TIFF אינם נתמכים בכל הדפדפנים; קובץ שייכשל יירשם בדוח השגיאות בתוך ה־ZIP.</small>
+      
        </div>
   </div>
-    </main>
   );
 }

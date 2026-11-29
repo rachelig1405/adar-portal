@@ -64,10 +64,25 @@ def api(method, table, *, record=None, params=None, payload=None, timeout=30):
         }, params=params, json=payload, timeout=timeout)
     except requests.RequestException as e:
         raise HTTPException(502, 'שגיאת תקשורת עם Airtable') from e
+        
     if not r.ok:
-        # Avoid passing potentially sensitive Airtable diagnostics to portal clients.
-        raise HTTPException(502, f'שגיאת Airtable ({r.status_code})')
+        print(
+            "AIRTABLE ERROR:",
+            "TABLE:", table,
+            "METHOD:", method,
+            "STATUS:", r.status_code,
+            "RESPONSE:", r.text[:2000],
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"שגיאת Airtable ({r.status_code})"
+        )
+
     return r.json()
+
+    
 
 def records(table_key, fields=None, formula=None):
     result, offset = [], None

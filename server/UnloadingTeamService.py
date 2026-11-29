@@ -39,8 +39,7 @@ def parse_team(raw_json):
         internal, external = role.get("internal", []), role.get("external", [])
         if not isinstance(internal, list) or not isinstance(external, list):
             raise HTTPException(422, f"הרכב צוות לא תקין: {title}")
-        if len(internal) + len(external) == 0:
-            raise HTTPException(422, f"חובה לבחור לפחות עובד אחד: {title}")
+       
         if len(internal) + len(external) > 30 or len(internal) != len(set(str(x) for x in internal)):
             raise HTTPException(422, f"כמות/כפילויות עובדים לא תקינות: {title}")
         if not all(_rec_id(x) for x in internal):

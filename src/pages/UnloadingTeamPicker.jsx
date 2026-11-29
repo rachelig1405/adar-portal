@@ -15,11 +15,18 @@ export default function UnloadingTeamPicker({ title, value, onChange, workers = 
   const workerName = (id) => workers.find((w) => w.id === id)?.label || id;
   const companyName = (id) => companies.find((c) => c.id === id)?.label || id;
 
-  function addInternal() {
-    if (!employeeChoice || internal.includes(employeeChoice)) return;
-    onChange({ internal: [...internal, employeeChoice], external });
-    setEmployeeChoice("");
-  }
+  
+function addInternal(workerId) {
+  if (!workerId || internal.includes(workerId)) return;
+
+  onChange({
+    internal: [...internal, workerId],
+    external
+  });
+
+  setEmployeeChoice("");
+}
+
 
   function addExternal() {
     const name = externalName.trim();
@@ -35,15 +42,26 @@ export default function UnloadingTeamPicker({ title, value, onChange, workers = 
   return (
     <section className="unloading-team-role">
       <h4>{title}</h4>
-      <div className="unloading-team-add">
-        <select value={employeeChoice} disabled={disabled} onChange={(e) => setEmployeeChoice(e.target.value)} aria-label={`בחר עובד חברה עבור ${title}`}>
-          <option value="">בחר עובד מתוך עובדי החברה</option>
-          {workers.filter((w) => !internal.includes(w.id)).map((w) => (
-            <option key={w.id} value={w.id}>{w.label}</option>
-          ))}
+        
+        <div className="unloading-team-add">
+        <select
+            value={employeeChoice}
+            disabled={disabled}
+            onChange={(e) => addInternal(e.target.value)}
+            aria-label={`בחר עובד חברה עבור ${title}`}
+        >
+            <option value="">בחר עובד מתוך עובדי החברה</option>
+
+            {workers
+            .filter((w) => !internal.includes(w.id))
+            .map((w) => (
+                <option key={w.id} value={w.id}>
+                {w.label}
+                </option>
+            ))}
         </select>
-        <button type="button" disabled={disabled || !employeeChoice} onClick={addInternal}>+ הוסף</button>
-      </div>
+        </div>
+
       <div className="unloading-team-chips">
         {internal.map((id) => (
           <span key={id} className="unloading-team-chip">

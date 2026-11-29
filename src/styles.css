@@ -3017,4 +3017,17 @@
     grid-template-columns: 1fr;
   }
 }
+.unloading-team-role { display:grid; gap:12px; background:#f6faff; border:1px solid #dce8f8; padding:16px; border-radius:16px; direction:rtl; }
+.unloading-team-role h4 { margin:0; color:#2468bb; font-size:18px; }
+.unloading-team-add { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; }
+.unloading-team-add select, .unloading-external-fields select, .unloading-external-fields input { min-width:0; width:100%; padding:12px; border:2px solid #e5eefb; border-radius:12px; font:inherit; background:white; }
+.unloading-team-add button, .unloading-external-fields button { border:0; border-radius:12px; background:#2f72c9; color:white; padding:11px 16px; font:inherit; font-weight:800; cursor:pointer; }
+.unloading-team-add button:disabled, .unloading-external-fields button:disabled { opacity:.5; cursor:not-allowed; }
+.unloading-team-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.unloading-team-chip { display:inline-flex; align-items:center; gap:9px; padding:7px 10px; background:#e7f6e8; border:1px solid #b8e1bf; border-radius:999px; font-size:14px; font-weight:700; }
+.unloading-team-chip.external { background:#eaf3ff; border-color:#bbd5f6; }
+.unloading-team-chip button { border:0; background:transparent; color:#9f2424; cursor:pointer; font-size:19px; line-height:1; padding:0 4px; }
+.unloading-external-toggle { justify-self:start; color:#2f72c9; background:white; border:1px solid #bbd5f6; border-radius:12px; padding:10px 15px; font:inherit; font-weight:800; cursor:pointer; }
+.unloading-external-fields { display:grid; gap:10px; padding:12px; border-radius:12px; background:white; border:1px solid #dce8f8; }
+@media(max-width:520px) { .unloading-team-add { grid-template-columns:1fr; } }
 

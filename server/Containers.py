@@ -16,6 +16,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File,Form
 from pydantic import BaseModel, Field,ConfigDict
 import json
+from UnloadingTeamService import parse_team, resolve_team
 AIRTABLE = 'https://api.airtable.com/v0'
 FILE_API = 'https://content.airtable.com/v0'
 ALLOWED_WAREHOUSES = {'100', '200', '300', '600'}
@@ -45,7 +46,7 @@ class ContainerCreate(BaseModel):
     transport_other_name: str | None = None
 def conf():
     names = ['AIRTABLE_TOKEN', 'AIRTABLE_BASE_ID', 'AIRTABLE_CONTAINERS_TABLE',
-             'AIRTABLE_SUPPLIERS_TABLE','AIRTABLE_WORKERS_TABLE']
+             'AIRTABLE_SUPPLIERS_TABLE','AIRTABLE_WORKERS_TABLE','AIRTABLE_UNLOADING_TEAM_TABLE']
     values = {n: os.getenv(n) for n in names}
     if not all(values.values()):
         raise HTTPException(503, 'חסרות הגדרות Airtable בשרת')
@@ -149,6 +150,18 @@ def build_container_unloading_router():
                 r.get("fields", {}).get("סטטוס") or ""
             ).strip() == "בפריקה"
         ]
+        all_companies = records("AIRTABLE_SUPPLIERS_TABLE")
+
+        companies = [
+            {
+                "id": r["id"],
+                "label": label_of(
+                    r.get("fields", {}),
+                    ["שם ספק", "ספק", "Name"]
+                )
+            }
+            for r in all_companies
+            ]
         return {
             'containers': [
                 {'id':r['id'], 'label':str(r.get('fields', {}).get('מספר מכולה') or '').strip()}
@@ -165,6 +178,7 @@ def build_container_unloading_router():
             ],
             "end_containers": end_containers,
             "workers": warehouse_workers,
+            "companies": companies,
         }
 
     @router.post('/start')
@@ -331,9 +345,7 @@ def build_container_unloading_router():
     @router.post("/finish")
     async def finish_unloading(
         container_record_id: str = Form(...),
-        forklift_operator: str = Form("[]"),
-        assistant_forklift_operator: str = Form("[]"),
-        pallet_location_worker: str = Form("[]"),
+        team: str = Form(...),
         pallets_on_floor: bool = Form(False),
         file: UploadFile = File(...)
     ):
@@ -343,50 +355,16 @@ def build_container_unloading_router():
                 status_code=422,
                 detail="מזהה המכולה אינו תקין"
             )
+        # פענוח צוות הפריקה - עובדים פנימיים וחיצוניים
+        normalized_team = parse_team(team)
+        role_fields = resolve_team(
+        normalized_team,
+        api,
+        records
+    )
+       
 
-        # פענוח רשימות העובדים
-        def parse_workers(raw, field_name):
-            try:
-                ids = json.loads(raw)
-            except (ValueError, TypeError):
-                raise HTTPException(
-                    422,
-                    f"נתונים לא תקינים בשדה {field_name}"
-                )
-
-            if not isinstance(ids, list):
-                raise HTTPException(
-                    422,
-                    f"השדה {field_name} חייב להיות רשימה"
-                )
-
-            if not ids:
-                raise HTTPException(
-                    422,
-                    f"חובה לבחור לפחות עובד אחד: {field_name}"
-                )
-
-            if (
-                len(ids) > 30
-                or len(ids) != len(set(ids))
-                or not all(record_id(x) for x in ids)
-            ):
-                raise HTTPException(
-                    422,
-                    f"מזהי עובדים לא תקינים: {field_name}"
-                )
-
-            return ids
-
-        forklift_ids = parse_workers(
-            forklift_operator, "מלגזן"
-        )
-        assistant_ids = parse_workers(
-            assistant_forklift_operator, "עוזר מלגזן"
-        )
-        location_ids = parse_workers(
-            pallet_location_worker, "מזין משטחים במיקום"
-        )
+        
 
         # בדיקת מצב המכולה
         container = api(
@@ -420,15 +398,10 @@ def build_container_unloading_router():
             ).strip().lower() == "warehouse"
         }
 
-        selected_ids = set(
-            forklift_ids + assistant_ids + location_ids
-        )
+        
 
-        if not selected_ids.issubset(allowed_ids):
-            raise HTTPException(
-                status_code=422,
-                detail="אחד העובדים אינו פעיל או אינו מחסנאי"
-            )
+        
+            
 
         # צילום מכולה ריקה הוא חובה
         photo = await file.read(MAX_IMAGE_SIZE + 1)
@@ -513,9 +486,7 @@ def build_container_unloading_router():
             record=container_record_id,
             payload={
                 "fields": {
-                    "מלגזן": forklift_ids,
-                    "עוזר מלגזן": assistant_ids,
-                    "מזין משטחים במיקום": location_ids,
+                     **role_fields,
                     "שעת סיום": now,
                     "סטטוס": final_status
                 }

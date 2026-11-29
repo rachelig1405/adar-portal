@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { API_URL } from "../config";
+import UnloadingTeamPicker from "./UnloadingTeamPicker";
 
 // Uses the shared CSS classes from EndPicking.jsx.
 export default function ContainerUnloading({ onClose, user }) {
@@ -15,7 +16,16 @@ workers: [],});
   const [photoFile, setPhotoFile] = useState(null);
   const [startPhotoFile, setStartPhotoFile] = useState(null);
   const [transportOtherName, setTransportOtherName] = useState("");
+  const emptyRole = () => ({
+  internal: [],
+  external: []
+});
 
+const [team, setTeam] = useState({
+  forklift_operator: emptyRole(),
+  assistant_forklift_operator: emptyRole(),
+  pallet_location_worker: emptyRole()
+});
     const [endForm, setEndForm] = useState({
     container_record_id: "",
     forklift_operator: [],
@@ -156,16 +166,20 @@ function toggleEndWorker(field, workerId) {
 async function finishUnloading(event) {
   event.preventDefault();
 
-  if (
-    !endForm.container_record_id ||
-    !endForm.forklift_operator.length ||
-    !endForm.assistant_forklift_operator.length ||
-    !endForm.pallet_location_worker.length ||
-    !endPhotoFile
-  ) {
-    setError("יש להשלים צוות ולצרף צילום מכולה ריקה");
-    return;
-  }
+  const hasTeamMembers = (role) =>
+  team[role].internal.length > 0 ||
+  team[role].external.length > 0;
+
+if (
+  !endForm.container_record_id ||
+  !hasTeamMembers("forklift_operator") ||
+  !hasTeamMembers("assistant_forklift_operator") ||
+  !hasTeamMembers("pallet_location_worker") ||
+  !endPhotoFile
+) {
+  setError("יש לבחור צוות לכל תפקיד ולצרף צילום מכולה ריקה");
+  return;
+}
 
   setSaving(true);
   setError("");
@@ -179,13 +193,7 @@ async function finishUnloading(event) {
       endForm.container_record_id
     );
 
-    for (const field of [
-      "forklift_operator",
-      "assistant_forklift_operator",
-      "pallet_location_worker"
-    ]) {
-      data.append(field, JSON.stringify(endForm[field]));
-    }
+   data.append("team", JSON.stringify(team));
 
     data.append(
       "pallets_on_floor",
@@ -222,6 +230,12 @@ async function finishUnloading(event) {
       pallet_location_worker: [],
       pallets_on_floor: false
     });
+    // איפוס העובדים הפנימיים והחיצוניים
+    setTeam({
+    forklift_operator: emptyRole(),
+    assistant_forklift_operator: emptyRole(),
+    pallet_location_worker: emptyRole()
+});
 
     setEndPhotoFile(null);
     await loadOptions();
@@ -437,34 +451,28 @@ async function finishUnloading(event) {
 
     <h3 className="unloading-team-title">חלוקת צוות</h3>
 
-    {[
-      ["forklift_operator", "מלגזן"],
-      ["assistant_forklift_operator", "עוזר מלגזן"],
-      ["pallet_location_worker", "מזין משטחים במיקום"]
-    ].map(([field, title]) => (
-      <div className="picker-section" key={field}>
-        <label>{title} — ניתן לבחור כמה עובדים</label>
+    
+{[
+  ["forklift_operator", "מלגזן"],
+  ["assistant_forklift_operator", "עוזר מלגזן"],
+  ["pallet_location_worker", "מזין משטחים במיקום"]
+].map(([role, title]) => (
+  <UnloadingTeamPicker
+    key={role}
+    title={title}
+    value={team[role]}
+    workers={options.workers || []}
+    companies={options.companies || []}
+    disabled={saving}
+    onChange={(value) =>
+      setTeam((prev) => ({
+        ...prev,
+        [role]: value
+      }))
+    }
+  />
+))}
 
-        <div className="unloading-worker-list">
-          {(options.workers || []).map((worker) => (
-            <label
-              key={worker.id}
-              className="unloading-worker-option"
-            >
-              <input
-                type="checkbox"
-                checked={endForm[field].includes(worker.id)}
-                onChange={() =>
-                  toggleEndWorker(field, worker.id)
-                }
-              />
-
-              <span>{worker.label}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-    ))}
 
     <label className="unloading-floor-checkbox">
       <input
@@ -533,14 +541,14 @@ async function finishUnloading(event) {
       type="submit"
       className="save-button"
       disabled={
-        saving ||
-        loading ||
-        !endForm.container_record_id ||
-        !endForm.forklift_operator.length ||
-        !endForm.assistant_forklift_operator.length ||
-        !endForm.pallet_location_worker.length ||
-        !endPhotoFile
-      }
+  saving ||
+  loading ||
+  !endForm.container_record_id ||
+  !hasTeamMembers("forklift_operator") ||
+  !hasTeamMembers("assistant_forklift_operator") ||
+  !hasTeamMembers("pallet_location_worker") ||
+  !endPhotoFile
+}
     >
       {saving ? "שומר סיום פריקה..." : "אישור סיום פריקה"}
     </button>

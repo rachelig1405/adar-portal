@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Zip, ZipPassThrough, strToU8 } from "fflate";
-import "./ComaxImageConverter.css";
 
 const MAX_BYTES = 195 * 1024;
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|bmp|tiff?)$/i;

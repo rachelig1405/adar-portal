@@ -30,6 +30,7 @@ async function jpegUnderLimit(file) {
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { alpha: false });
+  const [showImageConverter, setShowImageConverter] = useState(false);
   if (!ctx) {
     bitmap.close();
     throw new Error("לא ניתן ליצור משטח ציור");
@@ -73,7 +74,7 @@ async function jpegUnderLimit(file) {
   }
 }
 
-export default function ComaxImageConverter() {
+export default function ComaxImageConverter({ onClose }) {
   const [folder, setFolder] = useState(null);
   const [total, setTotal] = useState(0);
   const [processed, setProcessed] = useState(0);
@@ -210,7 +211,19 @@ export default function ComaxImageConverter() {
   const percent = total ? Math.round((processed / total) * 100) : 0;
   return (
     <main className="comax-converter" dir="rtl">
-      <h2>ממיר תמונות ל־COMAX</h2>
+        <div className="modal-backdrop" dir="rtl">
+    <div className="form-window picking-window">
+
+      <div className="form-header">
+        <div>
+          <div className="frame-kicker">ADAR Portal</div>
+          <strong>ממיר תמונות ל־COMAX</strong>
+        </div>
+
+        <button type="button" onClick={onClose}>
+          חזרה
+        </button>
+      </div>
       <p>בחירת תיקייה → המרה ל־JPG עד 195KB → שמירת ZIP אחד עם תיקיות המשנה.</p>
       {!supported && (
         <p className="comax-error">הדפדפן הזה אינו תומך בבחירת תיקייה ושמירת ZIP ישירה. פתחי את הפורטל ב־Chrome או Edge עדכני במחשב.</p>
@@ -229,6 +242,8 @@ export default function ComaxImageConverter() {
       <p aria-live="polite">{status}</p>
       {error && <p className="comax-error" role="alert">{error}</p>}
       <small>הקבצים נשארים במחשב. אל תסגור או תרענן את הדף במהלך ההמרה. קובצי BMP/TIFF אינם נתמכים בכל הדפדפנים; קובץ שייכשל יירשם בדוח השגיאות בתוך ה־ZIP.</small>
+       </div>
+  </div>
     </main>
   );
 }

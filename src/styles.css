@@ -3082,3 +3082,13 @@
     padding: 14px;
   }
 }
+.modal-backdrop .comax-converter-window .comax-converter-content {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0;
+  padding: 24px !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  direction: rtl;
+  text-align: right;
+}

@@ -115,12 +115,12 @@ const admin=[
 const other=[
   
 
-  {key:"stickers",title:"יצירת סטיקרים צעצועים",subtitle:"", icon: "📄",color:"pink"},
+  {key:"stickers",title:"יצירת סטיקרים צעצועים",subtitle:"", icon: "🧸",color:"pink"},
   {key:"OZstickers",title:"יצירת סטיקרים לעוז והדר",subtitle:"", icon: "📖",color:"blue"},
   {key:"activeScaenario",title:"הורדת מיילים עוז והדר",subtitle:"", icon: "📩",color:"yellow", url:LINKS.active_scenario},
-  {key:"ExportMissingFactoryReport",title:"ייצוא דוח ניתוח חוסרים עוז והדר",subtitle:"", icon: "📙",color:"pink"}
+  {key:"ExportMissingFactoryReport",title:"ייצוא דוח ניתוח חוסרים עוז והדר",subtitle:"", icon: "📙",color:"pink"},
 
-  
+  {key:"ComaxImageConverter",title:"כיווץ תמונות לקומקס",subtitle:"", icon: "🖼️",color:"blue"}
 
  
 ];

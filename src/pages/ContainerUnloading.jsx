@@ -29,10 +29,13 @@ workers: [],});
     const hasTeamMembers = (role) =>
     (team[role]?.internal?.length || 0) > 0 ||
     (team[role]?.external?.length || 0) > 0;
-    const hasAnyTeamMember =
-    hasTeamMembers("forklift_operator") ||
-    hasTeamMembers("assistant_forklift_operator") ||
-    hasTeamMembers("pallet_location_worker");
+        
+    const hasAnyTeamMember = Object.values(team).some(
+    (role) =>
+        (role?.internal?.length ?? 0) > 0 ||
+        (role?.external?.length ?? 0) > 0
+);
+
         const [endForm, setEndForm] = useState({
     container_record_id: "",
     forklift_operator: [],
@@ -173,9 +176,7 @@ function toggleEndWorker(field, workerId) {
 async function finishUnloading(event) {
   event.preventDefault();
 
-  const hasTeamMembers = (role) =>
-  team[role].internal.length > 0 ||
-  team[role].external.length > 0;
+
 
  if (
   !endForm.container_record_id ||

@@ -43,12 +43,21 @@ function addInternal(workerId) {
     <section className="unloading-team-role">
       <h4>{title}</h4>
         
+        
         <div className="unloading-team-add">
         <select
-            value={employeeChoice}
+            value=""
             disabled={disabled}
-            onChange={(e) => addInternal(e.target.value)}
-            aria-label={`בחר עובד חברה עבור ${title}`}
+            onChange={(e) => {
+            const workerId = e.target.value;
+
+            if (!workerId || internal.includes(workerId)) return;
+
+            onChange({
+                internal: [...internal, workerId],
+                external: [...external]
+            });
+            }}
         >
             <option value="">בחר עובד מתוך עובדי החברה</option>
 
@@ -61,6 +70,7 @@ function addInternal(workerId) {
             ))}
         </select>
         </div>
+
 
       <div className="unloading-team-chips">
         {internal.map((id) => (

@@ -3039,3 +3039,46 @@
 .comax-progress { display: block; width: 100%; height: 18px; }
 .comax-error { color: #a21b1b; font-weight: 600; }
 .comax-converter small { color: #526070; }
+
+/* חלון ממיר התמונות */
+.comax-converter-window {
+  box-sizing: border-box;
+  width: min(900px, calc(100vw - 32px));
+  max-width: 900px;
+  max-height: calc(100dvh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  direction: rtl;
+}
+
+/* מרווחים לתוכן הממיר */
+.comax-converter-window .comax-converter {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  padding: 24px;
+  margin: 0;
+}
+
+/* מניעת גלישה של טקסט ורכיבים */
+.comax-converter-window * {
+  box-sizing: border-box;
+}
+
+.comax-converter-window p,
+.comax-converter-window .form-message {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* התאמה למסכים קטנים */
+@media (max-width: 600px) {
+  .comax-converter-window {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .comax-converter-window .comax-converter {
+    padding: 14px;
+  }
+}

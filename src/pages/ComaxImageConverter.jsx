@@ -212,7 +212,7 @@ export default function ComaxImageConverter({ onClose }) {
   return (
     <main className="comax-converter" dir="rtl">
         <div className="modal-backdrop" dir="rtl">
-    <div className="form-window picking-window">
+    <div className="form-window picking-window comax-converter-window">
 
       <div className="form-header">
         <div>

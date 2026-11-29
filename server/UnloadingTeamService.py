@@ -104,22 +104,35 @@ def resolve_team(normalized, api, records):
     for role_key, airtable_field in ROLE_FIELDS.items():
         role = normalized[role_key]
         ids = []
+        
         for worker_id in role["internal"]:
+            team_id = internal_index.get(worker_id)
+
             print(
                 "TEAM INTERNAL:",
                 "ROLE:", role_key,
                 "WORKER:", worker_id,
                 "EXISTING:", team_id,
                 flush=True
-                )
-            team_id = internal_index.get(worker_id)
+            )
+
             if not team_id:
-                created = api("POST", TEAM_TABLE, payload={"fields": {
-                    "סוג עובד": "פנימי", "עובד חברה": [worker_id]
-                }})
+                created = api(
+                    "POST",
+                    TEAM_TABLE,
+                    payload={
+                        "fields": {
+                            "סוג עובד": "פנימי",
+                            "עובד חברה": [worker_id]
+                        }
+                    }
+                )
+
                 team_id = created["id"]
                 internal_index[worker_id] = team_id
+
             ids.append(team_id)
+
         for p in role["external"]:
             k = (p["name"].casefold(), p["company_id"])
             team_id = external_index.get(k)

@@ -105,6 +105,13 @@ def resolve_team(normalized, api, records):
         role = normalized[role_key]
         ids = []
         for worker_id in role["internal"]:
+            print(
+                "TEAM INTERNAL:",
+                "ROLE:", role_key,
+                "WORKER:", worker_id,
+                "EXISTING:", team_id,
+                flush=True
+                )
             team_id = internal_index.get(worker_id)
             if not team_id:
                 created = api("POST", TEAM_TABLE, payload={"fields": {

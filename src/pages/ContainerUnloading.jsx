@@ -29,7 +29,11 @@ workers: [],});
     const hasTeamMembers = (role) =>
     (team[role]?.internal?.length || 0) > 0 ||
     (team[role]?.external?.length || 0) > 0;
-    const [endForm, setEndForm] = useState({
+    const hasAnyTeamMember =
+    hasTeamMembers("forklift_operator") ||
+    hasTeamMembers("assistant_forklift_operator") ||
+    hasTeamMembers("pallet_location_worker");
+        const [endForm, setEndForm] = useState({
     container_record_id: "",
     forklift_operator: [],
     assistant_forklift_operator: [],
@@ -173,14 +177,12 @@ async function finishUnloading(event) {
   team[role].internal.length > 0 ||
   team[role].external.length > 0;
 
-if (
+ if (
   !endForm.container_record_id ||
-  !hasTeamMembers("forklift_operator") ||
-  !hasTeamMembers("assistant_forklift_operator") ||
-  !hasTeamMembers("pallet_location_worker") ||
+  !hasAnyTeamMember ||
   !endPhotoFile
 ) {
-  setError("יש לבחור צוות לכל תפקיד ולצרף צילום מכולה ריקה");
+  setError("יש לבחור לפחות עובד אחד ולצרף צילום מכולה ריקה");
   return;
 }
 
@@ -547,9 +549,7 @@ if (
   saving ||
   loading ||
   !endForm.container_record_id ||
-  !hasTeamMembers("forklift_operator") ||
-  !hasTeamMembers("assistant_forklift_operator") ||
-  !hasTeamMembers("pallet_location_worker") ||
+  !hasAnyTeamMember ||
   !endPhotoFile
 }
     >

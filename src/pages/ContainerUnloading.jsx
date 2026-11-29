@@ -21,11 +21,14 @@ workers: [],});
   external: []
 });
 
-const [team, setTeam] = useState({
-  forklift_operator: emptyRole(),
-  assistant_forklift_operator: emptyRole(),
-  pallet_location_worker: emptyRole()
-});
+    const [team, setTeam] = useState({
+    forklift_operator: emptyRole(),
+    assistant_forklift_operator: emptyRole(),
+    pallet_location_worker: emptyRole()
+    });
+    const hasTeamMembers = (role) =>
+    (team[role]?.internal?.length || 0) > 0 ||
+    (team[role]?.external?.length || 0) > 0;
     const [endForm, setEndForm] = useState({
     container_record_id: "",
     forklift_operator: [],

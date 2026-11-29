@@ -1,5 +1,4 @@
 import { useState } from "react";
-import "./UnloadingTeamPicker.css";
 
 /**
  * value: { internal: [Airtable worker record IDs], external: [{name, company_id}] }

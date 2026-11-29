@@ -27,14 +27,21 @@ function toJpegBlob(canvas, quality) {
 
 async function jpegUnderLimit(file) {
   // createImageBitmap applies EXIF orientation in supported browsers.
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const bitmap = await createImageBitmap(file, {
+    imageOrientation: "from-image"
+  });
+
   const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d", { alpha: false });
-  const [showImageConverter, setShowImageConverter] = useState(false);
+
+  const ctx = canvas.getContext("2d", {
+    alpha: false
+  });
+
   if (!ctx) {
     bitmap.close();
     throw new Error("לא ניתן ליצור משטח ציור");
   }
+
 
   try {
     let width = bitmap.width;

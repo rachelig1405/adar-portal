@@ -19,6 +19,13 @@ export default function TasksPortal({ onClose, user }) {
     const [assignedWorkerIds, setAssignedWorkerIds] = useState([]);
     const [dueAt, setDueAt] = useState("");
 
+  
+const [managingTaskId, setManagingTaskId] = useState(null);
+const [inboxWorkerIds, setInboxWorkerIds] = useState([]);
+const [inboxWorkerChoice, setInboxWorkerChoice] = useState("");
+const [inboxDueAt, setInboxDueAt] = useState("");
+
+
   async function request(path, options = {}) {
     const response = await fetch(`${API_URL}/api/tasks${path}`, { credentials: "include", ...options });
     const data = await response.json().catch(() => ({}));

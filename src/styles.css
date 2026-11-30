@@ -3121,3 +3121,120 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* חלון מנהל המשימות */
+.modal-backdrop .tasks-window {
+  width: min(900px, calc(100vw - 32px));
+  max-width: 900px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0;
+  box-sizing: border-box;
+  direction: rtl;
+}
+
+/* תוכן פנימי */
+.tasks-window .tasks-content {
+  padding: 24px 28px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+/* לשוניות */
+.tasks-window .tasks-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.tasks-window .tasks-tab {
+  border: 1px solid #d3e3f8;
+  background: #f3f7ff;
+  color: #2367b5;
+  border-radius: 12px;
+  padding: 12px 20px;
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.tasks-window .tasks-tab.active {
+  background: #287bd5;
+  color: white;
+  border-color: #287bd5;
+}
+
+/* שדות הטופס */
+.tasks-window form.order-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+}
+
+.tasks-window form.order-form > label {
+  display: block;
+  font-weight: 700;
+  margin-top: 8px;
+  color: #193b67;
+}
+
+.tasks-window form.order-form > input:not([type="checkbox"]),
+.tasks-window form.order-form > textarea,
+.tasks-window form.order-form > select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #cbdcf3;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+/* תיבת סימון עם טקסט צמוד */
+.tasks-window form.order-form > label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.tasks-window input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  margin: 0;
+}
+
+/* בחירת תמונות */
+.tasks-window input[type="file"] {
+  padding: 10px;
+  background: #f6f9ff;
+  border: 1px dashed #b5c9e5;
+  border-radius: 12px;
+}
+
+/* כפתור שמירה */
+.tasks-window .save-button {
+  margin-top: 16px;
+  width: 100%;
+  min-height: 48px;
+  border-radius: 12px;
+}
+
+@media (max-width: 600px) {
+  .tasks-window .tasks-content {
+    padding: 16px;
+  }
+
+  .tasks-window .tasks-tab {
+    flex: 1;
+    padding: 10px;
+    font-size: 13px;
+  }
+}

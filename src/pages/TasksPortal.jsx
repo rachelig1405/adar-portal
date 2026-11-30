@@ -64,13 +64,30 @@ export default function TasksPortal({ onClose, user }) {
 
   return (
     <div className="modal-backdrop" dir="rtl">
-      <div className="form-window picking-window" style={{ width: "min(920px, 96vw)", maxHeight: "94dvh", overflowY: "auto" }}>
+      <div className="form-window picking-window tasks-window">
         <div className="form-header"><div><div className="frame-kicker">ADAR Portal</div><strong>מנהל המשימות</strong></div><button type="button" onClick={onClose}>חזרה</button></div>
-        <div className="order-form">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <button type="button" onClick={() => setTab("create")}>יצירת בקשה</button>
-            <button type="button" onClick={() => setTab("mine")}>המשימות שלי</button>
-            {manager && <button type="button" onClick={() => setTab("inbox")}>בקשות המנהל</button>}
+        <div className="order-form tasks-content">
+          <div className="tasks-tabs">
+            <button type="button" onClick={() => setTab("create")} className={`tasks-tab ${tab === "create" ? "active" : ""}`}>יצירת בקשה</button>
+            
+                <button
+                type="button"
+                className={`tasks-tab ${tab === "mine" ? "active" : ""}`}
+                onClick={() => setTab("mine")}
+                >
+                📋 המשימות שלי
+                </button>
+
+                {manager && (
+                <button
+                    type="button"
+                    className={`tasks-tab ${tab === "inbox" ? "active" : ""}`}
+                    onClick={() => setTab("inbox")}
+                >
+                    📥 בקשות המנהל
+                </button>
+                )}
+
           </div>
           {error && <div className="form-error" role="alert">{error}</div>}
           {notice && <div className="form-message" role="status">{notice}</div>}

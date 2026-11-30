@@ -15,6 +15,9 @@ from PrintQueue import find_next_order
 import zipfile
 from fastapi import BackgroundTasks
 from pathlib import Path
+from fastapi import Depends
+from Auth import current_user, clear_user_cache
+
 
 env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path)
@@ -1346,3 +1349,21 @@ def print_job_error(
     return {
         "success": True
     }
+@app.get("/api/auth/me")
+def auth_me(user=Depends(current_user)):
+    return {
+        "authenticated": True,
+        "user": user
+    }
+
+
+@app.post("/api/logout")
+def logout(request: Request):
+    user_id = request.session.get("worker_id")
+
+    request.session.clear()
+
+    if user_id:
+        clear_user_cache(user_id)
+
+    return {"success": True}

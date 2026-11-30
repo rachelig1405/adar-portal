@@ -29,6 +29,7 @@ import DailyAreaScan from "./DailyAreaScan";
 import ExportMissingFactoryReport from "./ExportMissingFactoryReportButton";
 import ContainerUnloading from "./ContainerUnloading";
 import ComaxImageConverter from "./ComaxImageConverter";
+import TasksPortal from "./TasksPortal";
 const INTERNAL_COMPONENTS = {
   ForecastOrders:ForecastOrders,
   newOrder: NewOrder,
@@ -47,7 +48,8 @@ const INTERNAL_COMPONENTS = {
   DailyAreaScan:DailyAreaScan,
   ExportMissingFactoryReport:ExportMissingFactoryReport,
   ContainerUnloading:ContainerUnloading,
-  ComaxImageConverter:ComaxImageConverter
+  ComaxImageConverter:ComaxImageConverter,
+  TasksPortal:TasksPortal
 
 };
 

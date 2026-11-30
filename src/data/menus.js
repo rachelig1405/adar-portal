@@ -45,6 +45,12 @@ const warehouse = [
   subtitle: "",
   icon: "🚢",
   color:"green"},
+   {key: "TaskPortal",
+  title: "מנהל המשימות",
+  subtitle: "",
+  icon: "📋",
+  color:"blue"}
+  
  
   
 ];
@@ -109,7 +115,12 @@ const admin=[
   icon: "🏁",
   color:"green"},
    {key:"activeInvoiceScaenario",title:"הורדת חשבוניות מהמייל",subtitle:"", icon: "📩",color:"blue", url:LINKS.active_invoices_scenario},
-   {key:"InvoiceScan",title:"יצירת חשבונית בסריקה",subtitle:"", icon: "📄",color:"yellow"}
+   {key:"InvoiceScan",title:"יצירת חשבונית בסריקה",subtitle:"", icon: "📄",color:"yellow"},
+    {key: "TaskPortal",
+  title: "מנהל המשימות",
+  subtitle: "",
+  icon: "📋",
+  color:"pink"}
  
 ];
 const other=[

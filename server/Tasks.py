@@ -11,6 +11,7 @@ import logging
 from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Literal
+from Auth import current_user as session_current_user
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
@@ -79,28 +80,34 @@ def list_records(table_env, formula=None):
             return records
 
 
-def current_user(request: Request):
-    """Must be provided by verified server-side login middleware, not client input."""
-    user = getattr(request.state, "user", None)
-    if not isinstance(user, dict) or not is_record_id(user.get("worker_record_id")):
-        raise HTTPException(401, "נדרש חיבור למנגנון התחברות מאומת")
-    return user
+
+def identity(user=Depends(session_current_user)):
+    return {
+        "id": user["id"],
+        "role": user["role"]
+    }
 
 
-def identity(user=Depends(current_user)):
-    # Do not trust a role sent by the client or an unchecked request.state.user.
-    worker = airtable("GET", "AIRTABLE_WORKERS_TABLE", record=user["worker_record_id"])
-    f = worker.get("fields", {})
-    if f.get("פעיל") is not True:
-        raise HTTPException(403, "משתמש אינו פעיל")
-    # Exact role values must be confirmed against the existing Airtable 'תפקיד' field.
-    return {"id": worker["id"], "role": str(f.get("תפקיד") or "").strip().lower()}
+def is_manager(me):
+    manager_roles = {
+        role.strip().lower()
+        for role in os.getenv(
+            "TASK_MANAGER_ROLES",
+            "manager,admin"
+        ).split(",")
+        if role.strip()
+    }
+
+    return me["role"] in manager_roles
 
 
 def require_manager(me):
-    # Adjust after verifying actual role values from existing Airtable.
-    if me["role"] not in {"manager", "admin"}:
-        raise HTTPException(403, "הפעולה מותרת למנהל בלבד")
+    if not is_manager(me):
+        raise HTTPException(
+            status_code=403,
+            detail="הפעולה מותרת למנהל בלבד"
+        )
+
 
 
 class TaskCreate(BaseModel):
@@ -118,7 +125,7 @@ class AssignRequest(BaseModel):
 
 @router.post("", status_code=201)
 def create_task(body: TaskCreate, me=Depends(identity)):
-    manager = me["role"] in {"manager", "admin"}
+    manager = is_manager(me)
     fields = {
         "שם משימה": body.title.strip(),
         "תיאור משימה": body.description.strip(),
@@ -139,7 +146,7 @@ async def add_opening_photo(task_id: str, file: UploadFile = File(...), me=Depen
         raise HTTPException(422, "מזהה המשימה אינו תקין")
     task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
     creator_ids = task.get("fields", {}).get("יוצר המשימה") or []
-    if me["id"] not in creator_ids and me["role"] not in {"manager", "admin"}:
+    if me["id"] not in creator_ids and not is_manager(me):
         raise HTTPException(403, "אין הרשאה להוסיף תמונה למשימה זו")
     if len(task.get("fields", {}).get("תמונות פתיחה") or []) >= MAX_ATTACHMENTS_PER_TASK:
         raise HTTPException(422, "המשימה הגיעה למספר התמונות המרבי")
@@ -218,9 +225,9 @@ def my_tasks(me=Depends(identity)):
 
 
 ACTION = {
-    "accept": ("ממתינה לאישור", "אושרה", "תאריך אישור"),
-    "start": ("אושרה", "בביצוע", "תאריך התחלה"),
-    "finish": ("בביצוע", "הושלמה", "תאריך סיום"),
+    "accept": ("ממתינה לאישור", "אושרה", "שעת אישור"),
+    "start": ("אושרה", "בביצוע", "שעת התחלה"),
+    "finish": ("בביצוע", "הושלמה", "שעת סיום"),
 }
 
 

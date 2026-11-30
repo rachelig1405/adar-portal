@@ -346,6 +346,33 @@ async function deleteConvertedImages() {
       <progress max={100} value={percent} className="comax-progress" />
       <p>{processed} / {total} קבצים ({percent}%) | הומרו: {converted} | שגיאות: {failed}</p>
       <p aria-live="polite">{status}</p>
+       
+{convertedSources.length > 0 && !running && (
+  <div className="comax-delete-section">
+    <p>
+      קובץ ה-ZIP נשמר בהצלחה.
+      ניתן למחוק {convertedSources.length} תמונות מקור.
+    </p>
+
+    <button
+      type="button"
+      className="comax-delete-button"
+      disabled={deleting}
+      onClick={deleteConvertedImages}
+    >
+      {deleting
+        ? "מוחק תמונות..."
+        : `🗑️ מחק ${convertedSources.length} תמונות מקור`}
+    </button>
+  </div>
+)}
+
+{deleteStatus && (
+  <p className="form-message" role="status">
+    {deleteStatus}
+  </p>
+)}
+
       {error && <p className="comax-error" role="alert">{error}</p>}
       <small>הקבצים נשארים במחשב. אל תסגור או תרענן את הדף במהלך ההמרה. קובצי BMP/TIFF אינם נתמכים בכל הדפדפנים; קובץ שייכשל יירשם בדוח השגיאות בתוך ה־ZIP.</small>
       </div>
@@ -353,3 +380,5 @@ async function deleteConvertedImages() {
   </div>
   );
 }
+
+

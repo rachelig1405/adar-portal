@@ -17,4 +17,4 @@ openai
 PyMuPDF
 Pillow
 XlsxWriter==3.3.4
-
+itsdangerous>=2.2,<3

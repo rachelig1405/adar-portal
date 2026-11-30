@@ -229,17 +229,111 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
     ? "צור ושבץ משימה"
     : "שלח בקשה למנהל"}</button>
           </form>}
-          {tab === "mine" && <div>
-            <h3>המשימות שלי</h3>
-            {mine.length === 0 && <p>אין שיבוצים להצגה.</p>}
-            {mine.map(a => <div className="picker-section" key={a.id} style={{ borderBottom: "1px solid #ddd", padding: "10px 0" }}>
-              <strong>{(a.fields["משימה"] || []).join(", ")}</strong>
-              <p>סטטוס: {a.fields["סטטוס ביצוע"] || "לא ידוע"}</p>
-              {a.fields["סטטוס ביצוע"] === "ממתינה לאישור" && <button type="button" disabled={busy} onClick={() => doAction(a.id, "accept")}>אשר קבלה</button>}
-              {a.fields["סטטוס ביצוע"] === "אושרה" && <button type="button" disabled={busy} onClick={() => doAction(a.id, "start")}>התחל משימה</button>}
-              {a.fields["סטטוס ביצוע"] === "בביצוע" && <button type="button" disabled={busy} onClick={() => doAction(a.id, "finish")}>סיים משימה</button>}
-            </div>)}
-          </div>}
+          
+{tab === "mine" && (
+  <div className="tasks-my-list">
+    <h3>📋 המשימות שלי</h3>
+
+    {mine.length === 0 && (
+      <p className="tasks-empty">
+        אין משימות להצגה.
+      </p>
+    )}
+
+    {mine.map((task) => (
+      <div className="tasks-my-card" key={task.id}>
+
+        <div className="tasks-my-card-header">
+          <h4>{task.title || "משימה ללא שם"}</h4>
+
+          <span className="tasks-status">
+            {task.status}
+          </span>
+        </div>
+
+        {task.description && (
+          <p className="tasks-description">
+            {task.description}
+          </p>
+        )}
+
+        <div className="tasks-meta">
+          {task.warehouse && (
+            <span>🏭 מחסן: {task.warehouse}</span>
+          )}
+
+          {task.priority && (
+            <span>⚑ עדיפות: {task.priority}</span>
+          )}
+
+          {task.due_at && (
+            <span>
+              📅 יעד:{" "}
+              {new Date(task.due_at).toLocaleString("he-IL", {
+                timeZone: "Asia/Jerusalem",
+                dateStyle: "short",
+                timeStyle: "short"
+              })}
+            </span>
+          )}
+        </div>
+
+        {task.photos?.length > 0 && (
+          <div className="tasks-photo-gallery">
+            {task.photos.map((photo) => (
+              <a
+                key={photo.id}
+                href={photo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <img
+                  src={photo.thumbnails?.large?.url || photo.url}
+                  alt="תמונה שצורפה למשימה"
+                />
+              </a>
+            ))}
+          </div>
+        )}
+
+        {task.status === "ממתינה לאישור" && (
+          <button
+            type="button"
+            className="tasks-action-button"
+            disabled={busy}
+            onClick={() => doAction(task.id, "accept")}
+          >
+            ✅ אשר קבלת משימה
+          </button>
+        )}
+
+        {task.status === "אושרה" && (
+          <button
+            type="button"
+            className="tasks-action-button"
+            disabled={busy}
+            onClick={() => doAction(task.id, "start")}
+          >
+            ▶ התחל ביצוע
+          </button>
+        )}
+
+        {task.status === "בביצוע" && (
+          <button
+            type="button"
+            className="tasks-action-button tasks-finish-button"
+            disabled={busy}
+            onClick={() => doAction(task.id, "finish")}
+          >
+            ✅ סיים משימה
+          </button>
+        )}
+
+      </div>
+    ))}
+  </div>
+)}
+
           {tab === "inbox" && manager && <div>
             <h3>בקשות הממתינות לשיבוץ</h3>
             <p>בשלב הבא נחבר בחירת עובדים מתוך טבלת העובדים; כאן מוצגות הבקשות והצילומים המצורפים.</p>

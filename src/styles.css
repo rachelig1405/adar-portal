@@ -3274,3 +3274,123 @@
   cursor: pointer;
   font-size: 18px;
 }
+
+/* רשימת המשימות של העובד */
+.tasks-window .tasks-my-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.tasks-window .tasks-my-card {
+  background: #ffffff;
+  border: 1px solid #d6e4f5;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 4px 15px rgba(20, 60, 110, 0.07);
+}
+
+.tasks-window .tasks-my-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.tasks-window .tasks-my-card h4 {
+  color: #173d70;
+  font-size: 20px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.tasks-window .tasks-status {
+  background: #e9f2ff;
+  color: #2368b7;
+  border-radius: 20px;
+  padding: 7px 12px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.tasks-window .tasks-description {
+  color: #334155;
+  line-height: 1.7;
+  margin: 16px 0;
+  white-space: pre-wrap;
+}
+
+.tasks-window .tasks-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.tasks-window .tasks-meta span {
+  background: #f1f5f9;
+  border-radius: 9px;
+  padding: 7px 10px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.tasks-window .tasks-photo-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.tasks-window .tasks-photo-gallery img {
+  width: 110px;
+  height: 110px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid #dbe5f2;
+}
+
+/* כפתורי אישור, התחלה וסיום */
+.tasks-window .tasks-action-button {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  margin-top: 18px;
+  border: 0;
+  border-radius: 12px;
+  background: #287bd5;
+  color: white;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.tasks-window .tasks-action-button:hover:not(:disabled) {
+  background: #175baa;
+}
+
+.tasks-window .tasks-finish-button {
+  background: #21865b;
+}
+
+.tasks-window .tasks-finish-button:hover:not(:disabled) {
+  background: #176e49;
+}
+
+.tasks-window .tasks-action-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .tasks-window .tasks-my-card {
+    padding: 14px;
+  }
+
+  .tasks-window .tasks-my-card h4 {
+    font-size: 17px;
+  }
+}

@@ -251,11 +251,64 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
     return {"success": True, "assignment_ids": created}
 
 
+
 @router.get("/my")
 def my_tasks(me=Depends(identity)):
-    rows = list_records("AIRTABLE_TASK_ASSIGNMENTS_TABLE")
-    matching = [r for r in rows if me["id"] in (r.get("fields", {}).get("עובד מבצע") or [])]
-    return [{"id": r["id"], "fields": r.get("fields", {})} for r in matching]
+    assignments = list_records(
+        "AIRTABLE_TASK_ASSIGNMENTS_TABLE"
+    )
+
+    # מחזירים רק שיבוצים של העובד המחובר
+    matching = [
+        row for row in assignments
+        if me["id"] in (
+            row.get("fields", {}).get("עובד מבצע") or []
+        )
+    ]
+
+    if not matching:
+        return []
+
+    # טוענים את פרטי המשימות כדי להציג שמות במקום Record ID
+    tasks = list_records("AIRTABLE_TASKS_TABLE")
+
+    task_by_id = {
+        task["id"]: task.get("fields", {})
+        for task in tasks
+    }
+
+    result = []
+
+    for assignment in matching:
+        fields = assignment.get("fields", {})
+        task_ids = fields.get("משימה") or []
+        task_id = task_ids[0] if task_ids else None
+
+        task = task_by_id.get(task_id, {})
+
+        result.append({
+            "id": assignment["id"],
+            "task_id": task_id,
+            "title": task.get("שם משימה", "משימה ללא שם"),
+            "description": task.get("תיאור משימה", ""),
+            "priority": task.get("עדיפות", ""),
+            "warehouse": task.get("מחסן", ""),
+            "due_at": task.get("תאריך יעד"),
+            "photos": task.get("תמונות פתיחה") or [],
+            "status": fields.get(
+                "סטטוס ביצוע",
+                "לא ידוע"
+            ),
+            "accepted_at": fields.get("שעת אישור")
+                           or fields.get("תאריך אישור"),
+            "started_at": fields.get("שעת התחלה")
+                          or fields.get("תאריך התחלה"),
+            "finished_at": fields.get("שעת סיום")
+                           or fields.get("תאריך סיום")
+        })
+
+    return result
+
 
 
 ACTION = {

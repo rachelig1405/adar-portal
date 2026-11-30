@@ -15,6 +15,9 @@ export default function TasksPortal({ onClose, user }) {
   const [mine, setMine] = useState([]);
   const [workers, setWorkers] = useState([]);
   const [selected, setSelected] = useState({});
+  const [selectedWorkerId, setSelectedWorkerId] = useState("");
+    const [assignedWorkerIds, setAssignedWorkerIds] = useState([]);
+    const [dueAt, setDueAt] = useState("");
 
   async function request(path, options = {}) {
     const response = await fetch(`${API_URL}/api/tasks${path}`, { credentials: "include", ...options });
@@ -22,6 +25,13 @@ export default function TasksPortal({ onClose, user }) {
     if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : `שגיאה ${response.status}`);
     return data;
   }
+  useEffect(() => {
+  if (!manager) return;
+
+  request("/workers")
+    .then(setWorkers)
+    .catch((err) => setError(err.message));
+}, [manager]);
 
   async function reload(nextTab = tab) {
     setError("");
@@ -36,6 +46,15 @@ export default function TasksPortal({ onClose, user }) {
   async function submit(e) {
     e.preventDefault();
     if (!form.title.trim() || !form.description.trim()) return;
+    if (manager && (!assignedWorkerIds.length || !dueAt)) {
+  setError("יש לבחור לפחות עובד אחד ותאריך יעד");
+  return;
+}
+
+if (manager && new Date(dueAt).getTime() <= Date.now()) {
+  setError("תאריך היעד חייב להיות בעתיד");
+  return;
+}
     setBusy(true); setError(""); setNotice("");
     try {
       const created = await request("", {
@@ -46,11 +65,30 @@ export default function TasksPortal({ onClose, user }) {
       for (const photo of photos) {
         const data = new FormData(); data.append("file", photo);
         try { await request(`/${created.id}/photo`, { method: "POST", body: data }); uploaded++; }
-        catch (err) { throw new Error(`המשימה ${created.id} נוצרה, אך תמונה מספר ${uploaded + 1} לא נשמרה: ${err.message}. אל תיצרי משימה כפולה.`); }
+        catch (err) { throw new Error(`המשימה ${created.id} נוצרה, אך תמונה מספר ${uploaded + 1} לא נשמרה: ${err.message}. אל תיצור משימה כפולה.`); }
       }
-      setNotice(`המשימה נוצרה בהצלחה. ${uploaded} תמונות נשמרו.`);
+      if (manager) {
+        await request(`/${created.id}/assign`, {
+            method: "POST",
+            headers: {
+            "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+            worker_ids: assignedWorkerIds,
+            due_at: new Date(dueAt).toISOString()
+            })
+        });
+}
+      setNotice(
+  manager
+    ? `המשימה נוצרה ושובצה ל-${assignedWorkerIds.length} עובדים.`
+    : `הבקשה נשלחה למנהל. ${uploaded} תמונות נשמרו.`
+);
       setPhotos([]);
       setForm({ title: "", description: "", warehouse: "", priority: "רגילה", photo_required_at_finish: false });
+      setAssignedWorkerIds([]);
+    setSelectedWorkerId("");
+    setDueAt("");
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -95,12 +133,101 @@ export default function TasksPortal({ onClose, user }) {
             <label>שם משימה</label><input required minLength={3} maxLength={160} value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))}/>
             <label>תיאור המשימה</label><textarea required minLength={3} maxLength={5000} value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}/>
             <label>מחסן</label><select value={form.warehouse} onChange={e => setForm(f => ({ ...f, warehouse: e.target.value }))}><option value="">לא צוין</option>{["100", "200", "300", "600"].map(x => <option key={x} value={x}>{x}</option>)}</select>
+
+            {manager && (
+            <div className="tasks-manager-fields">
+
+                <div className="picker-section">
+                <label>שיבוץ עובדים לביצוע המשימה</label>
+
+                <div style={{
+                    display: "flex",
+                    gap: 10,
+                    alignItems: "center"
+                }}>
+                    <select
+                    value={selectedWorkerId}
+                    onChange={(e) => setSelectedWorkerId(e.target.value)}
+                    disabled={busy}
+                    >
+                    <option value="">בחר עובד מחסן</option>
+
+                    {workers
+                        .filter(w => !assignedWorkerIds.includes(w.id))
+                        .map(w => (
+                        <option key={w.id} value={w.id}>
+                            {w.name}
+                        </option>
+                        ))}
+                    </select>
+
+                    <button
+                    type="button"
+                    className="tasks-tab"
+                    disabled={!selectedWorkerId || busy}
+                    onClick={() => {
+                        setAssignedWorkerIds(prev => [
+                        ...prev,
+                        selectedWorkerId
+                        ]);
+                        setSelectedWorkerId("");
+                    }}
+                    >
+                    + הוסף
+                    </button>
+                </div>
+
+                <div className="tasks-selected-workers">
+                    {assignedWorkerIds.map(id => {
+                    const worker = workers.find(w => w.id === id);
+
+                    return (
+                        <div className="tasks-worker-chip" key={id}>
+                        <span>{worker?.name || id}</span>
+
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                            setAssignedWorkerIds(prev =>
+                                prev.filter(x => x !== id)
+                            )
+                            }
+                        >
+                            ×
+                        </button>
+                        </div>
+                    );
+                    })}
+                </div>
+                </div>
+
+                <div className="picker-section">
+                <label>תאריך ושעת יעד לסיום המשימה</label>
+
+                <input
+                    type="datetime-local"
+                    value={dueAt}
+                    onChange={(e) => setDueAt(e.target.value)}
+                    disabled={busy}
+                    required
+                />
+                </div>
+
+            </div>
+            )}
+
             <label>עדיפות</label><select value={form.priority} onChange={e => setForm(f => ({ ...f, priority: e.target.value }))}>{["רגילה", "גבוהה", "דחופה"].map(x => <option key={x}>{x}</option>)}</select>
+
             <label><input type="checkbox" checked={form.photo_required_at_finish} onChange={e => setForm(f => ({ ...f, photo_required_at_finish: e.target.checked }))}/> חובה לצרף צילום בסיום</label>
             <label>תמונות פתיחת המשימה (עד 10)</label>
             <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => setPhotos(Array.from(e.target.files || []).slice(0, 10))}/>
             <div>{photos.length} תמונות נבחרו</div>
-            <button className="save-button" type="submit" disabled={busy || !form.title.trim() || !form.description.trim()}>{busy ? "שומר..." : "שלח בקשה למנהל"}</button>
+            <button className="save-button" type="submit" disabled={busy || !form.title.trim() || !form.description.trim()}>{busy
+  ? "שומר..."
+  : manager
+    ? "צור ושבץ משימה"
+    : "שלח בקשה למנהל"}</button>
           </form>}
           {tab === "mine" && <div>
             <h3>המשימות שלי</h3>

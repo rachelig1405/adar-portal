@@ -3238,3 +3238,39 @@
     font-size: 13px;
   }
 }
+.tasks-manager-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px;
+  border: 1px solid #cfe0f8;
+  background: #f6f9ff;
+  border-radius: 14px;
+}
+
+.tasks-selected-workers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tasks-worker-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #e2efff;
+  color: #174b87;
+  border: 1px solid #b9d6fa;
+  border-radius: 20px;
+  padding: 6px 12px;
+  font-weight: 700;
+}
+
+.tasks-worker-chip button {
+  border: none;
+  background: transparent;
+  color: #b42318;
+  cursor: pointer;
+  font-size: 18px;
+}

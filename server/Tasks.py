@@ -187,6 +187,29 @@ def manager_inbox(me=Depends(identity)):
             if r.get("fields", {}).get("סטטוס") in {"ממתינה לטיפול מנהל", "ממתינה לשיבוץ"}]
 
 
+@router.get("/workers")
+def task_workers(me=Depends(identity)):
+    require_manager(me)
+
+    all_workers = list_records("AIRTABLE_WORKERS_TABLE")
+
+    result = []
+
+    for record in all_workers:
+        fields = record.get("fields", {})
+
+        is_active = fields.get("פעיל") is True
+        role = str(fields.get("תפקיד") or "").strip().lower()
+        name = str(fields.get("שם") or "").strip()
+
+        if is_active and role == "warehouse" and name:
+            result.append({
+                "id": record["id"],
+                "name": name
+            })
+
+    return sorted(result, key=lambda x: x["name"])
+
 @router.post("/{task_id}/assign")
 def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
     require_manager(me)

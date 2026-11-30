@@ -252,13 +252,13 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
 
 
 
+
 @router.get("/my")
 def my_tasks(me=Depends(identity)):
     assignments = list_records(
         "AIRTABLE_TASK_ASSIGNMENTS_TABLE"
     )
 
-    # מחזירים רק שיבוצים של העובד המחובר
     matching = [
         row for row in assignments
         if me["id"] in (
@@ -269,7 +269,6 @@ def my_tasks(me=Depends(identity)):
     if not matching:
         return []
 
-    # טוענים את פרטי המשימות כדי להציג שמות במקום Record ID
     tasks = list_records("AIRTABLE_TASKS_TABLE")
 
     task_by_id = {
@@ -285,20 +284,33 @@ def my_tasks(me=Depends(identity)):
         task_id = task_ids[0] if task_ids else None
 
         task = task_by_id.get(task_id, {})
+        print(
+        "TASK PHOTO DEBUG:",
+        "task_found:", task_id in task_by_id,
+        "photo_count:", len(task.get("תמונות פתיחה") or []),
+        "field_names:", list(task.keys()),
+        flush=True
+)
 
         result.append({
             "id": assignment["id"],
             "task_id": task_id,
+
+            # פרטי המשימה
             "title": task.get("שם משימה", "משימה ללא שם"),
             "description": task.get("תיאור משימה", ""),
             "priority": task.get("עדיפות", ""),
             "warehouse": task.get("מחסן", ""),
-            "due_at": task.get("תאריך יעד"),
+
+            # תאריך היעד נלקח משיבוצי משימות
+            "due_at": fields.get("תאריך יעד"),
+
+            # תמונות הפתיחה מטבלת משימות
             "photos": task.get("תמונות פתיחה") or [],
-            "status": fields.get(
-                "סטטוס ביצוע",
-                "לא ידוע"
-            ),
+
+            # פרטי השיבוץ
+            "status": fields.get("סטטוס ביצוע", "לא ידוע"),
+            "assigned_at": fields.get("תאריך שיבוץ"),
             "accepted_at": fields.get("שעת אישור")
                            or fields.get("תאריך אישור"),
             "started_at": fields.get("שעת התחלה")

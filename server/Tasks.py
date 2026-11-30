@@ -57,10 +57,21 @@ def airtable(method, table_env, record=None, fields=None, params=None):
         )
     except requests.RequestException as exc:
         raise HTTPException(502, "שגיאת תקשורת עם Airtable") from exc
+    
     if not res.ok:
-        # Log only minimal metadata: Airtable errors might include personal data.
-        logger.error("Airtable tasks error table=%s method=%s status=%s", table_env, method, res.status_code)
-        raise HTTPException(502, f"Airtable דחה בקשה ({res.status_code}); בדקי התאמה של שמות וסוגי השדות")
+        logger.error(
+            "TASKS AIRTABLE ERROR | table=%s | method=%s | status=%s | response=%s",
+            table_env,
+            method,
+            res.status_code,
+            res.text[:1500]
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"Airtable דחה בקשה ({res.status_code})"
+        )
+
     return res.json()
 
 

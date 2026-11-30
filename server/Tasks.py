@@ -235,20 +235,82 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
     active_ids = {r["id"] for r in workers if r.get("fields", {}).get("פעיל") is True}
     if not set(body.worker_ids).issubset(active_ids):
         raise HTTPException(422, "נבחר עובד שאינו פעיל או אינו קיים")
-    created = []
+    
+    # בדיקת שיבוצים קיימים כדי למנוע כפילויות
+    existing_assignments = list_records(
+        "AIRTABLE_TASK_ASSIGNMENTS_TABLE"
+    )
+
+    existing_by_worker = {}
+
+    for row in existing_assignments:
+        f = row.get("fields", {})
+
+        if task_id in (f.get("משימה") or []):
+            for worker_id in (f.get("עובד מבצע") or []):
+                existing_by_worker[worker_id] = row["id"]
+
+    assignment_ids = []
+
     for wid in body.worker_ids:
+
         fields = {
             "משימה": [task_id],
             "עובד מבצע": [wid],
             "משבץ": [me["id"]],
-            "תאריך שיבוץ": now_utc(),
             "סטטוס ביצוע": "ממתינה לאישור",
         }
-        rec = airtable("POST", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", fields=fields)
-        created.append(rec["id"])
-    # If this fails, created assignment records remain; reconcile before retry.
-    airtable("PATCH", "AIRTABLE_TASKS_TABLE", record=task_id, fields={"סטטוס": "שובצה", **({"תאריך יעד": body.due_at.isoformat()} if body.due_at else {})})
-    return {"success": True, "assignment_ids": created}
+
+        # תאריך היעד שייך לטבלת שיבוצי משימות
+        if body.due_at:
+            fields["תאריך יעד"] = body.due_at.isoformat()
+
+        existing_id = existing_by_worker.get(wid)
+
+        if existing_id:
+            # שיבוץ קיים: עדכון יעד בלבד
+            update_fields = {}
+
+            if body.due_at:
+                update_fields["תאריך יעד"] = body.due_at.isoformat()
+
+            if update_fields:
+                airtable(
+                    "PATCH",
+                    "AIRTABLE_TASK_ASSIGNMENTS_TABLE",
+                    record=existing_id,
+                    fields=update_fields
+                )
+
+            assignment_ids.append(existing_id)
+
+        else:
+            # יצירת שיבוץ חדש
+            rec = airtable(
+                "POST",
+                "AIRTABLE_TASK_ASSIGNMENTS_TABLE",
+                fields=fields
+            )
+
+            assignment_ids.append(rec["id"])
+
+    # רק לאחר השלמת כל השיבוצים
+    # מעדכנים את סטטוס המשימה הראשית
+    airtable(
+        "PATCH",
+        "AIRTABLE_TASKS_TABLE",
+        record=task_id,
+        fields={
+            "סטטוס": "שובצה"
+        }
+    )
+
+    return {
+        "success": True,
+        "status": "שובצה",
+        "assignment_ids": assignment_ids
+    }
+
 
 
 

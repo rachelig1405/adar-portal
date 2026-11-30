@@ -16,8 +16,9 @@ export default function TasksPortal({ onClose, user }) {
   const [workers, setWorkers] = useState([]);
   const [selected, setSelected] = useState({});
   const [selectedWorkerId, setSelectedWorkerId] = useState("");
-    const [assignedWorkerIds, setAssignedWorkerIds] = useState([]);
-    const [dueAt, setDueAt] = useState("");
+  const [assignedWorkerIds, setAssignedWorkerIds] = useState([]);
+  const [dueAt, setDueAt] = useState("");
+  const [rejectTaskId, setRejectTaskId] = useState(null);
 
   
 const [managingTaskId, setManagingTaskId] = useState(null);

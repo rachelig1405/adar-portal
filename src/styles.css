@@ -3092,3 +3092,32 @@
   direction: rtl;
   text-align: right;
 }
+.comax-delete-section {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  background: #fff7f7;
+}
+
+.comax-delete-section p {
+  margin-bottom: 12px;
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.comax-delete-button {
+  width: 100%;
+  background: #dc2626;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 13px 18px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.comax-delete-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

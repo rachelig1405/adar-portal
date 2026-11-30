@@ -88,8 +88,11 @@ export default function ComaxImageConverter({ onClose }) {
   const [converted, setConverted] = useState(0);
   const [failed, setFailed] = useState(0);
   const [running, setRunning] = useState(false);
-  const [status, setStatus] = useState("בחרי תיקיית תמונות כדי להתחיל");
+  const [status, setStatus] = useState("בחר תיקיית תמונות כדי להתחיל");
   const [error, setError] = useState("");
+  const [convertedSources, setConvertedSources] = useState([]);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteStatus, setDeleteStatus] = useState("");
 
   const supported = typeof window !== "undefined" &&
     typeof window.showDirectoryPicker === "function" &&
@@ -99,6 +102,8 @@ export default function ComaxImageConverter({ onClose }) {
     try {
       const handle = await window.showDirectoryPicker({ mode: "read" });
       setFolder(handle);
+      setConvertedSources([]);
+      setDeleteStatus("");
       setProcessed(0);
       setConverted(0);
       setFailed(0);
@@ -126,6 +131,8 @@ export default function ComaxImageConverter({ onClose }) {
     }
 
     setRunning(true);
+    setConvertedSources([]);
+    setDeleteStatus("");
     setError("");
     setProcessed(0);
     setConverted(0);
@@ -166,6 +173,7 @@ export default function ComaxImageConverter({ onClose }) {
       });
 
       const failures = [];
+      const successfulSources = [];
       const names = new Set();
       let good = 0;
       let bad = 0;
@@ -186,6 +194,11 @@ export default function ComaxImageConverter({ onClose }) {
           entry.push(bytes, true);
           await writeQueue;
           good += 1;
+          successfulSources.push({
+          path: item.path,
+          size: source.size,
+          lastModified: source.lastModified
+});
           setConverted(good);
         } catch (e) {
           bad += 1;
@@ -206,6 +219,8 @@ export default function ComaxImageConverter({ onClose }) {
       await writable.close();
       writable = null;
       setStatus(`הסתיים: ${good} תמונות הומרו, ${bad} שגיאות. ZIP אחד נשמר במחשב.`);
+      // רק לאחר שקובץ ה-ZIP נסגר בהצלחה
+      setConvertedSources(successfulSources);
     } catch (e) {
       if (writable) await writable.abort().catch(() => {});
       setError(e.message || "תהליך ההמרה נכשל");
@@ -214,6 +229,89 @@ export default function ComaxImageConverter({ onClose }) {
       setRunning(false);
     }
   }
+
+async function deleteConvertedImages() {
+  if (!folder || running || deleting || !convertedSources.length) {
+    return;
+  }
+
+  setDeleting(true);
+  setError("");
+  setDeleteStatus("");
+
+  try {
+    // בקשת הרשאת כתיבה למחיקת קבצים
+    const permission = await folder.requestPermission({
+      mode: "readwrite"
+    });
+
+    if (permission !== "granted") {
+      throw new Error("לא ניתנה הרשאה למחיקת תמונות");
+    }
+
+    // אישור מפורש לפני המחיקה
+    const confirmed = window.confirm(
+      `האם למחוק ${convertedSources.length} תמונות מקור?\n\n` +
+      `תיקייה: ${folder.name}\n\n` +
+      "יימחקו רק התמונות שהומרו ונשמרו ב-ZIP.\n" +
+      "הפעולה עלולה להיות בלתי הפיכה."
+    );
+
+    if (!confirmed) return;
+
+    let deleted = 0;
+    let skipped = 0;
+    const remaining = [];
+
+    for (const item of convertedSources) {
+      try {
+        const parts = item.path.split("/");
+
+        const filename = parts.pop();
+
+        let directory = folder;
+
+        for (const part of parts) {
+          directory = await directory.getDirectoryHandle(part);
+        }
+
+        const fileHandle = await directory.getFileHandle(filename);
+        const currentFile = await fileHandle.getFile();
+
+        // לא מוחקים קובץ שהשתנה מאז ההמרה
+        if (
+          currentFile.size !== item.size ||
+          currentFile.lastModified !== item.lastModified
+        ) {
+          skipped++;
+          remaining.push(item);
+          continue;
+        }
+
+        await directory.removeEntry(filename);
+        deleted++;
+
+      } catch (err) {
+        skipped++;
+        remaining.push(item);
+        console.error("מחיקה נכשלה:", item.path, err);
+      }
+    }
+
+    setConvertedSources(remaining);
+
+    setDeleteStatus(
+      `נמחקו ${deleted} תמונות מקור. ` +
+      `${skipped} תמונות לא נמחקו.`
+    );
+
+  } catch (err) {
+    setError(err.message || "מחיקת התמונות נכשלה");
+  } finally {
+    setDeleting(false);
+  }
+}
+
 
   const percent = total ? Math.round((processed / total) * 100) : 0;
   return (

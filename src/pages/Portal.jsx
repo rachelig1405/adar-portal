@@ -148,6 +148,28 @@ export default function Portal({ user, onLogout ,onSwitchUser}) {
     alert("שגיאה בתקשורת עם השרת");
   }
 }
+
+  async function handleLogout() {
+    try {
+      const response = await fetch(`${API_URL}/api/logout`, {
+        method: "POST",
+        credentials: "include",
+      });
+
+      if (!response.ok) {
+        throw new Error("ההתנתקות מהשרת נכשלה");
+      }
+
+      // ניקוי המשתמש מהדפדפן ועדכון הממשק
+      localStorage.removeItem("portal_user");
+      onLogout();
+
+    } catch (error) {
+      console.error("Logout error:", error);
+      alert("לא ניתן להתנתק מהשרת. נסי שוב.");
+    }
+  }
+
   function closeActiveAction() {
     setActiveAction(null);
   }
@@ -213,7 +235,7 @@ export default function Portal({ user, onLogout ,onSwitchUser}) {
             )}
           </button>
 
-          <button type="button" className="logout-top" onClick={onLogout}>
+          <button type="button" className="logout-top" onClick={handleLogout}>
             יציאה
           </button>
         </div>

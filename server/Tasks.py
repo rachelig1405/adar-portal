@@ -411,3 +411,47 @@ def change_state(assignment_id: str, action: str, me=Depends(identity)):
     airtable("PATCH", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id,
              fields={"סטטוס ביצוע": to_status, timestamp_field: now_utc()})
     return {"success": True, "status": to_status}
+
+@router.post("/{task_id}/reject")
+def reject_task(
+    task_id: str,
+    me=Depends(identity)
+):
+    require_manager(me)
+
+    if not is_record_id(task_id):
+        raise HTTPException(
+            status_code=422,
+            detail="מזהה המשימה אינו תקין"
+        )
+
+    task = airtable(
+        "GET",
+        "AIRTABLE_TASKS_TABLE",
+        record=task_id
+    )
+
+    status = task.get("fields", {}).get("סטטוס")
+
+    if status not in {
+        "ממתינה לטיפול מנהל",
+        "ממתינה לשיבוץ"
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="ניתן לדחות רק בקשה שטרם שובצה"
+        )
+
+    airtable(
+        "PATCH",
+        "AIRTABLE_TASKS_TABLE",
+        record=task_id,
+        fields={
+            "סטטוס": "נדחתה"
+        }
+    )
+
+    return {
+        "success": True,
+        "status": "נדחתה"
+    }

@@ -100,6 +100,90 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
     finally { setBusy(false); }
   }
 
+async function assignInboxTask(taskId) {
+  if (!inboxWorkerIds.length) {
+    setError("חובה לבחור לפחות עובד אחד");
+    return;
+  }
+
+  if (!inboxDueAt) {
+    setError("חובה לבחור תאריך ושעת יעד");
+    return;
+  }
+
+  const dueDate = new Date(inboxDueAt);
+
+  if (
+    Number.isNaN(dueDate.getTime()) ||
+    dueDate.getTime() <= Date.now()
+  ) {
+    setError("תאריך היעד חייב להיות בעתיד");
+    return;
+  }
+
+  setBusy(true);
+  setError("");
+  setNotice("");
+
+  try {
+    await request(`/${taskId}/assign`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        worker_ids: inboxWorkerIds,
+        due_at: dueDate.toISOString()
+      })
+    });
+
+    setNotice("המשימה שובצה לעובדים בהצלחה");
+
+    setManagingTaskId(null);
+    setInboxWorkerIds([]);
+    setInboxWorkerChoice("");
+    setInboxDueAt("");
+
+    await reload("inbox");
+
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function rejectInboxTask(taskId) {
+  const confirmed = window.confirm(
+    "האם לדחות את הבקשה הזאת?"
+  );
+
+  if (!confirmed) return;
+
+  setBusy(true);
+  setError("");
+  setNotice("");
+
+  try {
+    await request(`/${taskId}/reject`, {
+      method: "POST"
+    });
+
+    setNotice("הבקשה נדחתה בהצלחה");
+    setRejectTaskId(null);
+    setManagingTaskId(null);
+
+    await reload("inbox");
+
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+
+
   return (
     <div className="modal-backdrop" dir="rtl">
       <div className="form-window picking-window tasks-window">
@@ -334,16 +418,173 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
   </div>
 )}
 
-          {tab === "inbox" && manager && <div>
-            <h3>בקשות הממתינות לשיבוץ</h3>
-            <p>בשלב הבא נחבר בחירת עובדים מתוך טבלת העובדים; כאן מוצגות הבקשות והצילומים המצורפים.</p>
-            {inbox.map(t => <div className="picker-section" key={t.id} style={{ borderBottom: "1px solid #ddd", padding: "10px 0" }}>
-              <strong>{t.fields["שם משימה"]}</strong>
-              <p>{t.fields["תיאור משימה"]}</p>
-              <p>עדיפות: {t.fields["עדיפות"]} · סטטוס: {t.fields["סטטוס"]}</p>
-              {(t.fields["תמונות פתיחה"] || []).map((photo) => <a key={photo.id} href={photo.url} target="_blank" rel="noreferrer"><img alt="תמונת המשימה" src={photo.thumbnails?.small?.url || photo.url} style={{ width: 90, height: 90, objectFit: "cover", margin: 4 }}/></a>)}
-            </div>)}
-          </div>}
+          
+{tab === "inbox" && manager && (
+  <div className="tasks-manager-inbox">
+    <h3>📥 בקשות הממתינות לשיבוץ</h3>
+
+    {inbox.length === 0 && (
+      <p>אין בקשות הממתינות לטיפול.</p>
+    )}
+
+    {inbox.map((task) => {
+      const fields = task.fields || {};
+      const isManaging = managingTaskId === task.id;
+      const isRejecting = rejectTaskId === task.id;
+
+      return (
+        <div className="tasks-my-card" key={task.id}>
+
+          <div className="tasks-my-card-header">
+            <h4>{fields["שם משימה"] || "משימה ללא שם"}</h4>
+            <span className="tasks-status">
+              {fields["סטטוס"]}
+            </span>
+          </div>
+
+          <p className="tasks-description">
+            {fields["תיאור משימה"]}
+          </p>
+
+          <div className="tasks-meta">
+            <span>עדיפות: {fields["עדיפות"] || "רגילה"}</span>
+            {fields["מחסן"] && (
+              <span>מחסן: {fields["מחסן"]}</span>
+            )}
+          </div>
+
+          {(fields["תמונות פתיחה"] || []).length > 0 && (
+            <div className="tasks-photo-gallery">
+              {fields["תמונות פתיחה"].map((photo) => (
+                <a
+                  key={photo.id}
+                  href={photo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <img
+                    src={photo.thumbnails?.large?.url || photo.url}
+                    alt="תמונת פתיחת המשימה"
+                  />
+                </a>
+              ))}
+            </div>
+          )}
+
+          <div className="tasks-inbox-actions">
+            <button
+              type="button"
+              className="tasks-action-button"
+              disabled={busy}
+              onClick={() => {
+                setManagingTaskId(isManaging ? null : task.id);
+                setRejectTaskId(null);
+                setInboxWorkerIds([]);
+                setInboxWorkerChoice("");
+                setInboxDueAt("");
+              }}
+            >
+              👥 {isManaging ? "סגור שיבוץ" : "שבץ עובדים"}
+            </button>
+
+              
+        <button
+        type="button"
+        className="tasks-action-button tasks-reject-button"
+        disabled={busy}
+        onClick={() => rejectInboxTask(task.id)}
+        >
+        ✕ דחה בקשה
+        </button>
+
+          </div>
+
+          {isManaging && (
+            <div className="tasks-manager-fields">
+              <label>בחירת עובדים לביצוע המשימה</label>
+
+              <div className="tasks-worker-select-row">
+                <select
+                  value={inboxWorkerChoice}
+                  disabled={busy}
+                  onChange={(e) =>
+                    setInboxWorkerChoice(e.target.value)
+                  }
+                >
+                  <option value="">בחר עובד מחסן</option>
+                  {workers
+                    .filter(w => !inboxWorkerIds.includes(w.id))
+                    .map(w => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                </select>
+
+                <button
+                  type="button"
+                  className="tasks-tab"
+                  disabled={!inboxWorkerChoice || busy}
+                  onClick={() => {
+                    setInboxWorkerIds(prev => [
+                      ...prev,
+                      inboxWorkerChoice
+                    ]);
+                    setInboxWorkerChoice("");
+                  }}
+                >
+                  + הוסף
+                </button>
+              </div>
+
+              <div className="tasks-selected-workers">
+                {inboxWorkerIds.map(id => (
+                  <div className="tasks-worker-chip" key={id}>
+                    <span>
+                      {workers.find(w => w.id === id)?.name || id}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        setInboxWorkerIds(prev =>
+                          prev.filter(x => x !== id)
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <label>תאריך ושעת יעד</label>
+              <input
+                type="datetime-local"
+                value={inboxDueAt}
+                disabled={busy}
+                onChange={(e) => setInboxDueAt(e.target.value)}
+              />
+
+              <button
+                type="button"
+                className="tasks-action-button"
+                disabled={busy || !inboxWorkerIds.length || !inboxDueAt}
+                onClick={() => assignInboxTask(task.id)}
+              >
+                ✅ אישור ושיבוץ המשימה
+              </button>
+            </div>
+          )}
+
+
+        </div>
+      );
+    })}
+  </div>
+)}
+
         </div>
       </div>
     </div>

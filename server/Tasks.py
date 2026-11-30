@@ -1,0 +1,245 @@
+"""ADAR Portal — phase 1: Airtable task requests, manager assignment and task lifecycle.
+
+Requires a VERIFIED user identity injected by existing authentication middleware
+into request.state.user. See README_HE.md for the exact integration contract.
+This module deliberately fails closed without authentication.
+"""
+import os
+import re
+import base64
+import logging
+from datetime import datetime, timezone
+from urllib.parse import quote
+from typing import Literal
+
+import requests
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
+AIRTABLE_URL = "https://api.airtable.com/v0"
+FILE_URL = "https://content.airtable.com/v0"
+MAX_PHOTO = 10 * 1024 * 1024
+MAX_ATTACHMENTS_PER_TASK = 10
+RECORD_ID = re.compile(r"^rec[A-Za-z0-9]{10,}$")
+
+
+def now_utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def config():
+    names = ("AIRTABLE_TOKEN", "AIRTABLE_BASE_ID", "AIRTABLE_TASKS_TABLE",
+             "AIRTABLE_TASK_ASSIGNMENTS_TABLE", "AIRTABLE_WORKERS_TABLE")
+    d = {x: os.environ.get(x) for x in names}
+    if not all(d.values()):
+        raise HTTPException(503, "חסרות הגדרות Airtable למודול המשימות")
+    return d
+
+
+def is_record_id(value):
+    return isinstance(value, str) and RECORD_ID.fullmatch(value) is not None
+
+
+def airtable(method, table_env, record=None, fields=None, params=None):
+    c = config()
+    url = f"{AIRTABLE_URL}/{c['AIRTABLE_BASE_ID']}/{quote(c[table_env], safe='')}"
+    if record:
+        url += f"/{quote(record, safe='')}"
+    try:
+        res = requests.request(
+            method, url,
+            headers={"Authorization": f"Bearer {c['AIRTABLE_TOKEN']}", "Content-Type": "application/json"},
+            json={"fields": fields} if fields is not None else None,
+            params=params, timeout=30,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(502, "שגיאת תקשורת עם Airtable") from exc
+    if not res.ok:
+        # Log only minimal metadata: Airtable errors might include personal data.
+        logger.error("Airtable tasks error table=%s method=%s status=%s", table_env, method, res.status_code)
+        raise HTTPException(502, f"Airtable דחה בקשה ({res.status_code}); בדקי התאמה של שמות וסוגי השדות")
+    return res.json()
+
+
+def list_records(table_env, formula=None):
+    records = []
+    offset = None
+    while True:
+        params = {"pageSize": 100}
+        if formula:
+            params["filterByFormula"] = formula
+        if offset:
+            params["offset"] = offset
+        page = airtable("GET", table_env, params=params)
+        records.extend(page.get("records", []))
+        offset = page.get("offset")
+        if not offset:
+            return records
+
+
+def current_user(request: Request):
+    """Must be provided by verified server-side login middleware, not client input."""
+    user = getattr(request.state, "user", None)
+    if not isinstance(user, dict) or not is_record_id(user.get("worker_record_id")):
+        raise HTTPException(401, "נדרש חיבור למנגנון התחברות מאומת")
+    return user
+
+
+def identity(user=Depends(current_user)):
+    # Do not trust a role sent by the client or an unchecked request.state.user.
+    worker = airtable("GET", "AIRTABLE_WORKERS_TABLE", record=user["worker_record_id"])
+    f = worker.get("fields", {})
+    if f.get("פעיל") is not True:
+        raise HTTPException(403, "משתמש אינו פעיל")
+    # Exact role values must be confirmed against the existing Airtable 'תפקיד' field.
+    return {"id": worker["id"], "role": str(f.get("תפקיד") or "").strip().lower()}
+
+
+def require_manager(me):
+    # Adjust after verifying actual role values from existing Airtable.
+    if me["role"] not in {"manager", "admin"}:
+        raise HTTPException(403, "הפעולה מותרת למנהל בלבד")
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    description: str = Field(min_length=3, max_length=5000)
+    warehouse: str | None = Field(default=None, max_length=100)
+    priority: Literal["רגילה", "גבוהה", "דחופה"] = "רגילה"
+    photo_required_at_finish: bool = False
+
+
+class AssignRequest(BaseModel):
+    worker_ids: list[str] = Field(min_length=1, max_length=20)
+    due_at: datetime | None = None
+
+
+@router.post("", status_code=201)
+def create_task(body: TaskCreate, me=Depends(identity)):
+    manager = me["role"] in {"manager", "admin"}
+    fields = {
+        "שם משימה": body.title.strip(),
+        "תיאור משימה": body.description.strip(),
+        "יוצר המשימה": [me["id"]],
+        "עדיפות": body.priority,
+        "סטטוס": "ממתינה לשיבוץ" if manager else "ממתינה לטיפול מנהל",
+        "צילום בסיום חובה": body.photo_required_at_finish,
+    }
+    if body.warehouse:
+        fields["מחסן"] = body.warehouse.strip()
+    task = airtable("POST", "AIRTABLE_TASKS_TABLE", fields=fields)
+    return {"id": task["id"], "status": fields["סטטוס"]}
+
+
+@router.post("/{task_id}/photo", status_code=201)
+async def add_opening_photo(task_id: str, file: UploadFile = File(...), me=Depends(identity)):
+    if not is_record_id(task_id):
+        raise HTTPException(422, "מזהה המשימה אינו תקין")
+    task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
+    creator_ids = task.get("fields", {}).get("יוצר המשימה") or []
+    if me["id"] not in creator_ids and me["role"] not in {"manager", "admin"}:
+        raise HTTPException(403, "אין הרשאה להוסיף תמונה למשימה זו")
+    if len(task.get("fields", {}).get("תמונות פתיחה") or []) >= MAX_ATTACHMENTS_PER_TASK:
+        raise HTTPException(422, "המשימה הגיעה למספר התמונות המרבי")
+    data = await file.read(MAX_PHOTO + 1)
+    if not data or len(data) > MAX_PHOTO:
+        raise HTTPException(413, "כל תמונה חייבת להיות בגודל של עד 10MB")
+    if data.startswith(b"\xff\xd8\xff"):
+        mime, ext = "image/jpeg", "jpg"
+    elif data.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime, ext = "image/png", "png"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        mime, ext = "image/webp", "webp"
+    else:
+        raise HTTPException(415, "נתמכות תמונות JPG, PNG, WEBP בלבד")
+    c = config()
+    url = f"{FILE_URL}/{c['AIRTABLE_BASE_ID']}/{task_id}/{quote('תמונות פתיחה', safe='')}/uploadAttachment"
+    try:
+        result = requests.post(url, headers={
+            "Authorization": f"Bearer {c['AIRTABLE_TOKEN']}",
+            "Content-Type": "application/json",
+        }, json={
+            "contentType": mime,
+            "filename": f"task_{task_id}_{int(datetime.now(timezone.utc).timestamp() * 1000)}.{ext}",
+            "file": base64.b64encode(data).decode("ascii"),
+        }, timeout=90)
+    except requests.RequestException as exc:
+        raise HTTPException(502, "שגיאת תקשורת בהעלאת תמונה") from exc
+    if not result.ok:
+        raise HTTPException(502, f"שמירת תמונה ב־Airtable נכשלה ({result.status_code})")
+    return {"success": True}
+
+
+@router.get("/manager/inbox")
+def manager_inbox(me=Depends(identity)):
+    require_manager(me)
+    data = list_records("AIRTABLE_TASKS_TABLE")
+    return [{"id": r["id"], "fields": r.get("fields", {})} for r in data
+            if r.get("fields", {}).get("סטטוס") in {"ממתינה לטיפול מנהל", "ממתינה לשיבוץ"}]
+
+
+@router.post("/{task_id}/assign")
+def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
+    require_manager(me)
+    if not is_record_id(task_id) or any(not is_record_id(x) for x in body.worker_ids):
+        raise HTTPException(422, "מזהי רשומות אינם תקינים")
+    if len(set(body.worker_ids)) != len(body.worker_ids):
+        raise HTTPException(422, "עובד נבחר יותר מפעם אחת")
+    task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
+    if task.get("fields", {}).get("סטטוס") not in {"ממתינה לטיפול מנהל", "ממתינה לשיבוץ"}:
+        raise HTTPException(409, "המשימה אינה ממתינה לשיבוץ")
+    workers = list_records("AIRTABLE_WORKERS_TABLE")
+    active_ids = {r["id"] for r in workers if r.get("fields", {}).get("פעיל") is True}
+    if not set(body.worker_ids).issubset(active_ids):
+        raise HTTPException(422, "נבחר עובד שאינו פעיל או אינו קיים")
+    created = []
+    for wid in body.worker_ids:
+        fields = {
+            "משימה": [task_id],
+            "עובד מבצע": [wid],
+            "משבץ": [me["id"]],
+            "תאריך שיבוץ": now_utc(),
+            "סטטוס ביצוע": "ממתינה לאישור",
+        }
+        rec = airtable("POST", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", fields=fields)
+        created.append(rec["id"])
+    # If this fails, created assignment records remain; reconcile before retry.
+    airtable("PATCH", "AIRTABLE_TASKS_TABLE", record=task_id, fields={"סטטוס": "שובצה", **({"תאריך יעד": body.due_at.isoformat()} if body.due_at else {})})
+    return {"success": True, "assignment_ids": created}
+
+
+@router.get("/my")
+def my_tasks(me=Depends(identity)):
+    rows = list_records("AIRTABLE_TASK_ASSIGNMENTS_TABLE")
+    matching = [r for r in rows if me["id"] in (r.get("fields", {}).get("עובד מבצע") or [])]
+    return [{"id": r["id"], "fields": r.get("fields", {})} for r in matching]
+
+
+ACTION = {
+    "accept": ("ממתינה לאישור", "אושרה", "תאריך אישור"),
+    "start": ("אושרה", "בביצוע", "תאריך התחלה"),
+    "finish": ("בביצוע", "הושלמה", "תאריך סיום"),
+}
+
+
+@router.post("/assignments/{assignment_id}/{action}")
+def change_state(assignment_id: str, action: str, me=Depends(identity)):
+    if action not in ACTION or not is_record_id(assignment_id):
+        raise HTTPException(404, "הפעולה אינה קיימת")
+    row = airtable("GET", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id)
+    f = row.get("fields", {})
+    if me["id"] not in (f.get("עובד מבצע") or []):
+        raise HTTPException(403, "אין הרשאה לעדכן שיבוץ זה")
+    from_status, to_status, timestamp_field = ACTION[action]
+    if f.get("סטטוס ביצוע") != from_status:
+        raise HTTPException(409, "אי אפשר לבצע פעולה זו במצב הנוכחי")
+    task_id = (f.get("משימה") or [None])[0]
+    if action == "finish" and task_id:
+        task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
+        if task.get("fields", {}).get("צילום בסיום חובה") is True:
+            raise HTTPException(409, "משימה זו מחייבת צילום סיום; יש לחבר תחילה את מנגנון צילום הסיום")
+    airtable("PATCH", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id,
+             fields={"סטטוס ביצוע": to_status, timestamp_field: now_utc()})
+    return {"success": True, "status": to_status}

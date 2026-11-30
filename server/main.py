@@ -29,6 +29,7 @@ from Models import CustomerCreate, PickingEnd,WorkdayAssignmentRequest,LoginRequ
 from NutstoreExcel import router as nutstore_router
 from MissingFactoryReport import router as missing_report_router
 from Containers import build_container_unloading_router
+from Tasks import router as tasks_router
 from Scans import (
     ScanRequest,
     create_loading_scan,
@@ -43,6 +44,9 @@ from FinishLoading import (FinishLoadingRequest,
 #הגדרת נתיב לדיסק
 import uuid
 import traceback
+#סשין
+from fastapi import Request, Depends
+from starlette.middleware.sessions import SessionMiddleware
 PERSISTENT_STORAGE = Path("/var/data")
 PERSISTENT_STORAGE.mkdir(parents=True, exist_ok=True)
 AIRTABLE_TOKEN = os.getenv("AIRTABLE_TOKEN")
@@ -99,6 +103,20 @@ app.include_router(missing_report_router)
 app.include_router(
     build_container_unloading_router()
 )
+app.include_router(tasks_router)
+#הגדרת סשין
+
+SESSION_SECRET = os.environ["SESSION_SECRET_KEY"]
+
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    session_cookie="adar_session",
+    max_age=8 * 60 * 60,
+    same_site="none",
+    https_only=True
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -663,7 +681,7 @@ def download_create_pdfs_zip(job_id: str, background_tasks: BackgroundTasks):
         background=background_tasks,
     )
 @app.post("/api/login")
-def login(data: LoginRequest):
+def login(data: LoginRequest,request: Request):
     username = data.username.strip()
     password = data.password.strip()
     if not username or not password:
@@ -688,7 +706,6 @@ def login(data: LoginRequest):
     saved_password = str(
         fields.get("סיסמא", "")
     ).strip()
-    print(saved_password)
     if saved_password != password:
         raise HTTPException(
             status_code=401,
@@ -699,6 +716,9 @@ def login(data: LoginRequest):
             status_code=403,
             detail="המשתמש אינו פעיל",
         )
+    request.session.clear()
+
+    request.session["worker_id"] = user_record["id"]
     return {
         "success": True,
         "user": {

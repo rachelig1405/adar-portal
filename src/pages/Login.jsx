@@ -19,19 +19,19 @@ export default function Login({ onLogin }) {
 
     try {
       const response = await fetch(
-        `${API_URL}/api/login`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            username: username.trim(),
-            password: password.trim(),
-          }),
-        }
-      );
-
+    `${API_URL}/api/login`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        username: username.trim(),
+        password: password.trim(),
+      }),
+    }
+  );
       const data = await response.json();
 
       if (!response.ok) {

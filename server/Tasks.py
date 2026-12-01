@@ -532,7 +532,7 @@ ACTION = {
 
 
 @router.post("/assignments/{assignment_id}/{action}")
-def change_state(assignment_id: str, action: str, me=Depends(worker_identity)):
+def change_state(assignment_id: str, action: str, me=Depends(worker_identity),note: str| None = None):
     if action not in ACTION or not is_record_id(assignment_id):
         raise HTTPException(404, "הפעולה אינה קיימת")
     row = airtable("GET", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id)
@@ -562,7 +562,7 @@ def change_state(assignment_id: str, action: str, me=Depends(worker_identity)):
             "חובה להעלות תמונת סיום לפני סגירת המשימה"
         )
     airtable("PATCH", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id,
-             fields={"סטטוס ביצוע": to_status, timestamp_field: now_utc()})
+             fields={"סטטוס ביצוע": to_status, timestamp_field: now_utc(),"הערת סיום":note})
     return {"success": True, "status": to_status}
 
 @router.post("/{task_id}/reject")

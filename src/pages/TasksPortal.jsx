@@ -20,6 +20,7 @@ export default function TasksPortal({ onClose, user }) {
   const [dueAt, setDueAt] = useState("");
   const [rejectTaskId, setRejectTaskId] = useState(null);
   const [finishPhotoFiles, setFinishPhotoFiles] = useState({});
+  const [finishNotes, setFinishNotes] = useState({});
 
   
 const [managingTaskId, setManagingTaskId] = useState(null);
@@ -104,7 +105,17 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
 
   async function doAction(id, action) {
     setBusy(true); setError("");
-    try { await request(`/assignments/${id}/${action}`, { method: "POST" }); await reload("mine"); }
+    try { await request(`/assignments/${id}/${action}`, {
+  method: "POST",
+  ...(action === "finish"
+    ? {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note: finishNotes[id] || ""
+        })
+      }
+    : {})
+}); }
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -484,6 +495,28 @@ async function rejectInboxTask(taskId) {
         
 {task.status === "בביצוע" && (
   <>
+    
+<div className="tasks-finish-notes">
+  <label htmlFor={`finish-note-${task.id}`}>
+    📝 הערות בסיום המשימה
+  </label>
+
+  <textarea
+    id={`finish-note-${task.id}`}
+    rows={3}
+    maxLength={5000}
+    placeholder="מה בוצע? האם היו בעיות או דברים שדורשים טיפול?"
+    value={finishNotes[task.id] || ""}
+    disabled={busy}
+    onChange={(e) =>
+      setFinishNotes((prev) => ({
+        ...prev,
+        [task.id]: e.target.value
+      }))
+    }
+  />
+</div>
+
     {task.photo_required_at_finish && (
       <div className="tasks-finish-photo-section">
         <strong>📷 צילום בסיום המשימה — חובה</strong>

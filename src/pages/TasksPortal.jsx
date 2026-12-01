@@ -11,7 +11,10 @@ export default function TasksPortal({ onClose, user }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [inbox, setInbox] = useState([]);
+  const [inbox, setInbox] = useState({
+  pending: [],
+  fixed: []
+});
   const [mine, setMine] = useState([]);
   const [workers, setWorkers] = useState([]);
   const [selected, setSelected] = useState({});
@@ -47,7 +50,14 @@ const [inboxDueAt, setInboxDueAt] = useState("");
     setError("");
     try {
       if (nextTab === "mine") setMine(await request("/my"));
-      if (nextTab === "inbox" && manager) setInbox(await request("/manager/inbox"));
+      if (nextTab === "inbox" && manager) {
+  const data = await request("/manager/inbox");
+
+  setInbox({
+    pending: data.pending || [],
+    fixed: data.fixed || []
+  });
+}
     } catch (e) { setError(e.message); }
   }
 
@@ -339,7 +349,7 @@ async function rejectInboxTask(taskId) {
                     className={`tasks-tab ${tab === "inbox" ? "active" : ""}`}
                     onClick={() => setTab("inbox")}
                 >
-                    📥 בקשות המנהל
+                    📥 בקשות הנהל ושיבוץ משימות
                 </button>
                 )}
 

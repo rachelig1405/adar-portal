@@ -222,12 +222,37 @@ async def add_opening_photo(task_id: str, file: UploadFile = File(...), me=Depen
     return {"success": True}
 
 
+
 @router.get("/manager/inbox")
 def manager_inbox(me=Depends(identity)):
     require_manager(me)
-    data = list_records("AIRTABLE_TASKS_TABLE")
-    return [{"id": r["id"], "fields": r.get("fields", {})} for r in data
-            if r.get("fields", {}).get("סטטוס") in {"ממתינה לטיפול מנהל", "ממתינה לשיבוץ"}]
+
+    rows = list_records("AIRTABLE_TASKS_TABLE")
+
+    pending = []
+    fixed = []
+
+    for row in rows:
+        fields = row.get("fields", {})
+        item = {
+            "id": row["id"],
+            "fields": fields
+        }
+
+        if fields.get("תבנית קבועה") is True:
+            fixed.append(item)
+
+        elif fields.get("סטטוס") in {
+            "ממתינה לטיפול מנהל",
+            "ממתינה לשיבוץ"
+        }:
+            pending.append(item)
+
+    return {
+        "pending": pending,
+        "fixed": fixed
+    }
+
 
 @router.post("/assignments/{assignment_id}/finish-photo")
 async def upload_finish_photo(

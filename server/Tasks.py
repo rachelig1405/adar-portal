@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Literal
 from Auth import current_user as session_current_user
+from Auth import active_worker as session_active_worker
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
@@ -98,6 +99,13 @@ def identity(user=Depends(session_current_user)):
         "role": user["role"]
     }
 
+def worker_identity(user=Depends(session_active_worker)):
+    return {
+        "id": user["id"],
+        "role": user["role"]
+    }
+
+
 
 def is_manager(me):
     manager_roles = {
@@ -135,7 +143,7 @@ class AssignRequest(BaseModel):
 
 
 @router.post("", status_code=201)
-def create_task(body: TaskCreate, me=Depends(identity)):
+def create_task(body: TaskCreate, me=Depends(worker_identity)):
     manager = is_manager(me)
     fields = {
         "שם משימה": body.title.strip(),
@@ -152,7 +160,7 @@ def create_task(body: TaskCreate, me=Depends(identity)):
 
 
 @router.post("/{task_id}/photo", status_code=201)
-async def add_opening_photo(task_id: str, file: UploadFile = File(...), me=Depends(identity)):
+async def add_opening_photo(task_id: str, file: UploadFile = File(...), me=Depends(worker_identity)):
     if not is_record_id(task_id):
         raise HTTPException(422, "מזהה המשימה אינו תקין")
     task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
@@ -316,7 +324,7 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
 
 
 @router.get("/my")
-def my_tasks(me=Depends(identity)):
+def my_tasks(me=Depends(worker_identity)):
     assignments = list_records(
         "AIRTABLE_TASK_ASSIGNMENTS_TABLE"
     )
@@ -393,7 +401,7 @@ ACTION = {
 
 
 @router.post("/assignments/{assignment_id}/{action}")
-def change_state(assignment_id: str, action: str, me=Depends(identity)):
+def change_state(assignment_id: str, action: str, me=Depends(worker_identity)):
     if action not in ACTION or not is_record_id(assignment_id):
         raise HTTPException(404, "הפעולה אינה קיימת")
     row = airtable("GET", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id)

@@ -49,7 +49,7 @@ const [inboxDueAt, setInboxDueAt] = useState("");
     } catch (e) { setError(e.message); }
   }
 
-  useEffect(() => { if (tab !== "create") reload(tab); }, [tab]);
+  useEffect(() => { if (tab !== "create") reload(tab); }, [tab, user?.id]);
 
   async function submit(e) {
     e.preventDefault();

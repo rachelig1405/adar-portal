@@ -30,7 +30,12 @@ export default function EmployeeSwitcher({ currentUser, onSwitchUser }) {
       setError("");
 
       try {
-        const response = await fetch(`${API_URL}/api/users?role=warehouse`);
+        const response = await fetch(
+        `${API_URL}/api/users?role=warehouse`,
+        {
+          credentials: "include"
+        }
+);
         const data = await response.json();
 
         if (!response.ok) {
@@ -46,38 +51,61 @@ export default function EmployeeSwitcher({ currentUser, onSwitchUser }) {
     }
   }
 
-  async function handleSelect(employee) {
-    if (employee.id === currentUser.id) {
-      setOpen(false);
-      return;
-    }
 
-    setSwitchingId(employee.id);
-    setError("");
-
-    try {
-      const response = await fetch(`${API_URL}/api/quick-login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: employee.id }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.detail || "לא ניתן להחליף משתמש");
-      }
-
-      // בתוך handleSelect, אחרי קבלת data מהשרת:
-    localStorage.setItem("adarUser", JSON.stringify(data.user)); // adarUser, לא portal_user
-    onSwitchUser(data.user);
+async function handleSelect(employee) {
+  if (employee.id === currentUser.id) {
     setOpen(false);
-    } catch (err) {
-      setError(err.message || "שגיאה בהחלפת משתמש");
-    } finally {
-      setSwitchingId(null);
-    }
+    return;
   }
+
+  setSwitchingId(employee.id);
+  setError("");
+
+  try {
+    const response = await fetch(
+      `${API_URL}/api/auth/switch-worker`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          worker_id: employee.id
+        })
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data.detail === "string"
+          ? data.detail
+          : "לא ניתן להחליף מחסנאי"
+      );
+    }
+
+    if (!data.user?.id || data.user.id !== employee.id) {
+      throw new Error("השרת לא אישר את המחסנאי שנבחר");
+    }
+
+    // מעדכנים את המשתמש המוצג רק לאחר אישור השרת
+    onSwitchUser(data.user);
+
+    setOpen(false);
+
+  } catch (err) {
+    console.error("Worker switch error:", err);
+
+    setError(
+      err.message || "שגיאה בהחלפת מחסנאי"
+    );
+  } finally {
+    setSwitchingId(null);
+  }
+}
+
 
   return (
     <div className="employee-switcher" ref={wrapperRef}>

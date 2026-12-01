@@ -86,6 +86,34 @@ def current_user(request: Request):
 
     return load_user(user_id)
 
+def active_worker(request: Request):
+    # המשתמש המקורי חייב להיות מחובר ומאומת
+    original = current_user(request)
+
+    # אין מעבר פעיל: עובדים לפי המשתמש המקורי
+    active_id = request.session.get("active_worker_id")
+
+    if not active_id:
+        return original
+
+    # לא מאפשרים למנהל להשתמש במעבר עובד
+    if original["role"] != "warehouse":
+        raise HTTPException(
+            status_code=403,
+            detail="מעבר עובד אינו מורשה"
+        )
+
+    # load_user משתמש ב-Cache של 2 דקות
+    selected = load_user(active_id)
+
+    if selected["role"] != "warehouse":
+        raise HTTPException(
+            status_code=403,
+            detail="המחסנאי שנבחר אינו מורשה"
+        )
+
+    return selected
+
 
 def manager_only(
     user=Depends(current_user)

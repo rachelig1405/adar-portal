@@ -16,7 +16,7 @@ import zipfile
 from fastapi import BackgroundTasks
 from pathlib import Path
 from fastapi import Depends
-from Auth import current_user, clear_user_cache
+from Auth import current_user, clear_user_cache,active_worker
 
 
 env_path = Path(__file__).parent / ".env"
@@ -1349,12 +1349,21 @@ def print_job_error(
     return {
         "success": True
     }
+
 @app.get("/api/auth/me")
-def auth_me(user=Depends(current_user)):
+def auth_me(request: Request):
+    original = current_user(request)
+    active = active_worker(request)
+
     return {
         "authenticated": True,
-        "user": user
+        "user": active,
+        "original_user_id": original["id"],
+        "quick_switch_active": (
+            active["id"] != original["id"]
+        )
     }
+
 
 
 @app.post("/api/logout")
@@ -1367,3 +1376,73 @@ def logout(request: Request):
         clear_user_cache(user_id)
 
     return {"success": True}
+
+class SwitchWorkerRequest(BaseModel):
+    worker_id: str
+
+
+@app.post("/api/auth/switch-worker")
+def switch_worker(
+    data: SwitchWorkerRequest,
+    request: Request
+):
+    # מזהה המשתמש שהתחבר במקור
+    original_id = request.session.get("worker_id")
+
+    if not original_id:
+        raise HTTPException(
+            status_code=401,
+            detail="יש להתחבר לפורטל"
+        )
+
+    # בדיקת המשתמש המקורי
+    original = current_user(request)
+
+    # מעבר מהיר מותר רק לעמדת מחסנאי
+    if original["role"] != "warehouse":
+        raise HTTPException(
+            status_code=403,
+            detail="מעבר מהיר מותר למחסנאים בלבד"
+        )
+
+    # איתור העובד שנבחר בטבלת העובדים
+    selected = get_airtable_user_by_id(
+        data.worker_id
+    )
+
+    if not selected:
+        raise HTTPException(
+            status_code=404,
+            detail="העובד לא נמצא"
+        )
+
+    fields = selected.get("fields", {})
+
+    if fields.get("פעיל") is not True:
+        raise HTTPException(
+            status_code=403,
+            detail="העובד אינו פעיל"
+        )
+
+    selected_role = str(
+        fields.get("תפקיד") or ""
+    ).strip().lower()
+
+    if selected_role != "warehouse":
+        raise HTTPException(
+            status_code=403,
+            detail="אפשר לעבור רק למחסנאי"
+        )
+
+    # משנים רק את העובד הפעיל
+    request.session["active_worker_id"] = selected["id"]
+
+    return {
+        "success": True,
+        "user": {
+            "id": selected["id"],
+            "name": fields.get("שם", ""),
+            "username": fields.get("שם משתמש", ""),
+            "role": "warehouse"
+        }
+    }

@@ -76,21 +76,45 @@ def airtable(method, table_env, record=None, fields=None, params=None):
     return res.json()
 
 
-def list_records(table_env, formula=None):
+def list_records(table_env, formula=None, sort=None):
     records = []
     offset = None
+
+    params = {"pageSize": 100}
+
+    # סינון אופציונלי
+    if formula:
+        params["filterByFormula"] = formula
+
+    # מיון אופציונלי, אפשר לפי כמה שדות
+    if sort:
+        for i, item in enumerate(sort):
+            field = item["field"]
+            direction = item.get("direction", "asc")
+
+            if direction not in ("asc", "desc"):
+                raise ValueError("כיוון מיון לא תקין")
+
+            params[f"sort[{i}][field]"] = field
+            params[f"sort[{i}][direction]"] = direction
+
     while True:
-        params = {"pageSize": 100}
-        if formula:
-            params["filterByFormula"] = formula
+        request_params = params.copy()
+
         if offset:
-            params["offset"] = offset
-        page = airtable("GET", table_env, params=params)
+            request_params["offset"] = offset
+
+        page = airtable(
+            "GET",
+            table_env,
+            params=request_params
+        )
+
         records.extend(page.get("records", []))
         offset = page.get("offset")
+
         if not offset:
             return records
-
 
 
 def identity(user=Depends(session_current_user)):
@@ -426,7 +450,10 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
 @router.get("/my")
 def my_tasks(me=Depends(worker_identity)):
     assignments = list_records(
-        "AIRTABLE_TASK_ASSIGNMENTS_TABLE"
+        "AIRTABLE_TASK_ASSIGNMENTS_TABLE",  formula="{סטטוס ביצוע}!='הושלמה'",sort=[
+        {"field": "מיון עדיפות", "direction": "asc"},
+        {"field": "תאריך יעד", "direction": "asc"}
+    ]
     )
 
     matching = [

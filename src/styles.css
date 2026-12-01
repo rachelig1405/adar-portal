@@ -3507,3 +3507,17 @@
   color: #21623c;
   overflow-wrap: anywhere;
 }
+.tasks-window .tasks-my-card.tasks-overdue {
+  border: 2px solid #dc2626;
+  background: #fff5f5;
+}
+
+.tasks-window .tasks-overdue-label {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 6px 12px;
+  background: #fee2e2;
+  color: #b91c1c;
+  border-radius: 8px;
+  font-weight: 800;
+}

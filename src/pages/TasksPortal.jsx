@@ -160,7 +160,17 @@ async function finishTaskWithPhoto(task) {
   }
 }
 
+function isTaskOverdue(task) {
+  if (!task.due_at) return false;
 
+  if (["הושלמה", "נסגרה", "בוטלה"].includes(task.status)) {
+    return false;
+  }
+
+  const dueTime = new Date(task.due_at).getTime();
+
+  return Number.isFinite(dueTime) && dueTime < Date.now();
+}
 async function assignInboxTask(taskId) {
   if (!inboxWorkerIds.length) {
     setError("חובה לבחור לפחות עובד אחד");
@@ -386,10 +396,18 @@ async function rejectInboxTask(taskId) {
     )}
 
     {mine.map((task) => (
-      <div className="tasks-my-card" key={task.id}>
+      <div  className={`tasks-my-card ${
+    isTaskOverdue(task) ? "tasks-overdue" : ""
+  }`}
+  key={task.id}>
 
         <div className="tasks-my-card-header">
           <h4>{task.title || "משימה ללא שם"}</h4>
+          {isTaskOverdue(task) && (
+        <span className="tasks-overdue-label">
+          ⚠️ המשימה באיחור
+        </span>
+      )}
 
           <span className="tasks-status">
             {task.status}

@@ -386,8 +386,17 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
     if len(set(body.worker_ids)) != len(body.worker_ids):
         raise HTTPException(422, "עובד נבחר יותר מפעם אחת")
     task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
-    if task.get("fields", {}).get("סטטוס") not in {"ממתינה לטיפול מנהל", "ממתינה לשיבוץ"}:
-        raise HTTPException(409, "המשימה אינה ממתינה לשיבוץ")
+    task_fields = task.get("fields", {})
+    is_fixed = task_fields.get("תבנית קבועה") is True
+
+    if not is_fixed and task_fields.get("סטטוס") not in {
+        "ממתינה לטיפול מנהל",
+        "ממתינה לשיבוץ"
+    }:
+        raise HTTPException(
+            409,
+            "המשימה אינה ממתינה לשיבוץ"
+        )
     workers = list_records("AIRTABLE_WORKERS_TABLE")
     active_ids = {r["id"] for r in workers if r.get("fields", {}).get("פעיל") is True}
     if not set(body.worker_ids).issubset(active_ids):
@@ -422,7 +431,10 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
         if body.due_at:
             fields["תאריך יעד"] = body.due_at.isoformat()
 
-        existing_id = existing_by_worker.get(wid)
+        existing_id = (
+    None if is_fixed
+    else existing_by_worker.get(wid)
+)
 
         if existing_id:
             # שיבוץ קיים: עדכון יעד בלבד
@@ -453,14 +465,13 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
 
     # רק לאחר השלמת כל השיבוצים
     # מעדכנים את סטטוס המשימה הראשית
-    airtable(
-        "PATCH",
-        "AIRTABLE_TASKS_TABLE",
-        record=task_id,
-        fields={
-            "סטטוס": "שובצה"
-        }
-    )
+    if not is_fixed:
+        airtable(
+            "PATCH",
+            "AIRTABLE_TASKS_TABLE",
+            record=task_id,
+            fields={"סטטוס": "שובצה"}
+        )
 
     return {
         "success": True,

@@ -959,6 +959,22 @@ async function rejectInboxTask(taskId) {
               onChange={(e) => setInboxDueAt(e.target.value)}
             />
 
+            <button
+              type="button"
+              className="tasks-action-button"
+              disabled={
+                busy ||
+                inboxWorkerIds.length === 0 ||
+                !inboxDueAt
+              }
+              onClick={() => assignInboxTask(task.id)}
+            >
+              {busy
+                ? "משבץ עובדים..."
+                : "✅ אשר ושבץ משימה קבועה"}
+            </button>
+
+
             <p className="form-message">
               השיבוץ החוזר יופעל לאחר התאמת השרת
               ליצירת שיבוצים חדשים למשימות קבועות.

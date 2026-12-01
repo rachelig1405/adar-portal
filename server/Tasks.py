@@ -164,6 +164,7 @@ class TaskCreate(BaseModel):
 class AssignRequest(BaseModel):
     worker_ids: list[str] = Field(min_length=1, max_length=20)
     due_at: datetime | None = None
+    start_due_at:datetime | None = None
 
 
 @router.post("", status_code=201)
@@ -430,6 +431,8 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
         # תאריך היעד שייך לטבלת שיבוצי משימות
         if body.due_at:
             fields["תאריך יעד"] = body.due_at.isoformat()
+        if body.start_due_at:
+                    fields["תאריך ושעת תחילת יעד"] = body.start_due_at.isoformat()
 
         existing_id = (
     None if is_fixed
@@ -442,6 +445,8 @@ def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):
 
             if body.due_at:
                 update_fields["תאריך יעד"] = body.due_at.isoformat()
+            if body.start_due_at:
+                fields["תאריך ושעת תחילת יעד"] = body.start_due_at.isoformat()
 
             if update_fields:
                 airtable(

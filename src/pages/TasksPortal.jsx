@@ -21,6 +21,7 @@ export default function TasksPortal({ onClose, user }) {
   const [selectedWorkerId, setSelectedWorkerId] = useState("");
   const [assignedWorkerIds, setAssignedWorkerIds] = useState([]);
   const [dueAt, setDueAt] = useState("");
+  const [startDueAt, setStartDueAt] = useState("");
   const [rejectTaskId, setRejectTaskId] = useState(null);
   const [finishPhotoFiles, setFinishPhotoFiles] = useState({});
   const [finishNotes, setFinishNotes] = useState({});
@@ -30,6 +31,7 @@ const [managingTaskId, setManagingTaskId] = useState(null);
 const [inboxWorkerIds, setInboxWorkerIds] = useState([]);
 const [inboxWorkerChoice, setInboxWorkerChoice] = useState("");
 const [inboxDueAt, setInboxDueAt] = useState("");
+const [inboxStartDueAt, setInboxStartDueAt] = useState("");
 
 
   async function request(path, options = {}) {
@@ -95,7 +97,8 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
             },
             body: JSON.stringify({
             worker_ids: assignedWorkerIds,
-            due_at: new Date(dueAt).toISOString()
+            due_at: new Date(dueAt).toISOString(),
+            start_due_at: new Date(startDueAt).toISOString(),
             })
         });
 }
@@ -263,6 +266,18 @@ async function assignInboxTask(taskId) {
     setError("תאריך היעד חייב להיות בעתיד");
     return;
   }
+  if (inboxStartDueAt) {
+  const startDate = new Date(inboxStartDueAt);
+  const endDate = new Date(inboxDueAt);
+
+  if (
+    Number.isNaN(startDate.getTime()) ||
+    startDate.getTime() >= endDate.getTime()
+  ) {
+    setError("תאריך ההתחלה חייב להיות לפני תאריך הסיום");
+    return;
+  }
+}
 
   setBusy(true);
   setError("");
@@ -276,6 +291,9 @@ async function assignInboxTask(taskId) {
       },
       body: JSON.stringify({
         worker_ids: inboxWorkerIds,
+        start_due_at: inboxStartDueAt
+      ? new Date(inboxStartDueAt).toISOString()
+      : null,
         due_at: dueDate.toISOString()
       })
     });
@@ -286,6 +304,7 @@ async function assignInboxTask(taskId) {
     setInboxWorkerIds([]);
     setInboxWorkerChoice("");
     setInboxDueAt("");
+    setInboxStartDueAt("");
 
     await reload("inbox");
 
@@ -427,6 +446,29 @@ async function rejectInboxTask(taskId) {
                     );
                     })}
                 </div>
+                </div>
+                 <div className="picker-section">
+                <label>תאריך ושעת יעד לתחילת המשימה</label>
+
+                <input
+                    type="datetime-local"
+                    value={dueAt}
+                    onChange={(e) => setDueAt(e.target.value)}
+                    disabled={busy}
+                    required
+                />
+                </div>
+                
+                <div className="picker-section">
+                <label>תאריך ושעת יעד לתחילת המשימה</label>
+
+                <input
+                    type="datetime-local"
+                    value={dueAt}
+                    onChange={(e) => setstartDueAt(e.target.value)}
+                    disabled={busy}
+                    required
+                />
                 </div>
 
                 <div className="picker-section">
@@ -805,13 +847,23 @@ async function rejectInboxTask(taskId) {
                 ))}
               </div>
 
-              <label>תאריך ושעת יעד</label>
-              <input
-                type="datetime-local"
-                value={inboxDueAt}
-                disabled={busy}
-                onChange={(e) => setInboxDueAt(e.target.value)}
-              />
+              
+            <label>תאריך ושעת התחלה מתוכננת</label>
+            <input
+              type="datetime-local"
+              value={inboxStartDueAt}
+              disabled={busy}
+              onChange={(e) => setInboxStartDueAt(e.target.value)}
+            />
+
+            <label>תאריך ושעת סיום מתוכננת</label>
+            <input
+              type="datetime-local"
+              value={inboxDueAt}
+              disabled={busy}
+              onChange={(e) => setInboxDueAt(e.target.value)}
+/>
+
 
               <button
                 type="button"
@@ -950,7 +1002,15 @@ async function rejectInboxTask(taskId) {
               ))}
             </div>
 
-            <label>תאריך ושעת יעד</label>
+            <label>תאריך ושעת התחלה</label>
+
+            <input
+              type="datetime-local"
+              value={inboxDueAt}
+              disabled={busy}
+              onChange={(e) => setInboxStartDueAt(e.target.value)}
+            />
+            <label>תאריך ושעת סיום</label>
 
             <input
               type="datetime-local"

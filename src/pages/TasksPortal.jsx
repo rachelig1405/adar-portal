@@ -669,11 +669,11 @@ async function rejectInboxTask(taskId) {
   <div className="tasks-manager-inbox">
     <h3>📥 בקשות הממתינות לשיבוץ</h3>
 
-    {inbox.length === 0 && (
-      <p>אין בקשות הממתינות לטיפול.</p>
-    )}
+    {inbox.pending.length === 0 && (
+  <p>אין בקשות הממתינות לטיפול.</p>
+)}
 
-    {inbox.map((task) => {
+    {inbox.pending.map((task) => {
       const fields = task.fields || {};
       const isManaging = managingTaskId === task.id;
       const isRejecting = rejectTaskId === task.id;

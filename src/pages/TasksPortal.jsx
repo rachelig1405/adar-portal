@@ -19,6 +19,7 @@ export default function TasksPortal({ onClose, user }) {
   const [assignedWorkerIds, setAssignedWorkerIds] = useState([]);
   const [dueAt, setDueAt] = useState("");
   const [rejectTaskId, setRejectTaskId] = useState(null);
+  const [finishPhotoFiles, setFinishPhotoFiles] = useState({});
 
   
 const [managingTaskId, setManagingTaskId] = useState(null);
@@ -107,6 +108,58 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
+
+async function finishTaskWithPhoto(task) {
+  const photo = finishPhotoFiles[task.id];
+
+  if (!photo && !(task.finish_photos?.length > 0)) {
+    setError("חובה לצלם או לבחור תמונת סיום");
+    return;
+  }
+
+  setBusy(true);
+  setError("");
+  setNotice("");
+
+  try {
+    // מעלים תמונה אם נבחרה תמונה חדשה
+    if (photo) {
+      const data = new FormData();
+      data.append("file", photo);
+
+      await request(
+        `/assignments/${task.id}/finish-photo`,
+        {
+          method: "POST",
+          body: data
+        }
+      );
+    }
+
+    // רק לאחר שמירת התמונה מסיימים את המשימה
+    await request(
+      `/assignments/${task.id}/finish`,
+      {
+        method: "POST"
+      }
+    );
+
+    setFinishPhotoFiles(prev => {
+      const updated = { ...prev };
+      delete updated[task.id];
+      return updated;
+    });
+
+    setNotice("המשימה הסתיימה והתמונה נשמרה בהצלחה");
+    await reload("mine");
+
+  } catch (err) {
+    setError(err.message || "סיום המשימה נכשל");
+  } finally {
+    setBusy(false);
+  }
+}
+
 
 async function assignInboxTask(taskId) {
   if (!inboxWorkerIds.length) {
@@ -410,16 +463,89 @@ async function rejectInboxTask(taskId) {
           </button>
         )}
 
-        {task.status === "בביצוע" && (
-          <button
-            type="button"
-            className="tasks-action-button tasks-finish-button"
-            disabled={busy}
-            onClick={() => doAction(task.id, "finish")}
-          >
-            ✅ סיים משימה
-          </button>
+        
+{task.status === "בביצוע" && (
+  <>
+    {task.photo_required_at_finish && (
+      <div className="tasks-finish-photo-section">
+        <strong>📷 צילום בסיום המשימה — חובה</strong>
+
+        <div className="tasks-finish-photo-actions">
+          <label className="tasks-photo-button">
+            📷 פתח מצלמה
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              disabled={busy}
+              onChange={(e) =>
+                setFinishPhotoFiles(prev => ({
+                  ...prev,
+                  [task.id]: e.target.files?.[0] || null
+                }))
+              }
+            />
+          </label>
+
+          <label className="tasks-photo-button">
+            📁 בחר תמונה
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={busy}
+              onChange={(e) =>
+                setFinishPhotoFiles(prev => ({
+                  ...prev,
+                  [task.id]: e.target.files?.[0] || null
+                }))
+              }
+            />
+          </label>
+        </div>
+
+        {finishPhotoFiles[task.id] && (
+          <div className="tasks-photo-preview">
+            <span>
+              נבחרה תמונה: {finishPhotoFiles[task.id].name}
+            </span>
+          </div>
         )}
+
+        {!finishPhotoFiles[task.id] &&
+          (task.finish_photos?.length || 0) > 0 && (
+            <div className="form-message">
+              ✅ כבר נשמרה תמונת סיום למשימה
+            </div>
+          )}
+      </div>
+    )}
+
+    <button
+      type="button"
+      className="tasks-action-button tasks-finish-button"
+      disabled={
+        busy ||
+        (
+          task.photo_required_at_finish &&
+          !finishPhotoFiles[task.id] &&
+          !(task.finish_photos?.length > 0)
+        )
+      }
+      onClick={() =>
+        task.photo_required_at_finish
+          ? finishTaskWithPhoto(task)
+          : doAction(task.id, "finish")
+      }
+    >
+      {busy
+        ? "שומר..."
+        : task.photo_required_at_finish
+          ? "📷 שמור תמונה וסיים משימה"
+          : "✅ סיים משימה"}
+    </button>
+  </>
+)}
+
 
       </div>
     ))}

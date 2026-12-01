@@ -3464,3 +3464,46 @@
   }
 }
 
+
+.tasks-window .tasks-finish-photo-section {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid #cbdcf3;
+  border-radius: 14px;
+  background: #f6f9ff;
+}
+
+.tasks-window .tasks-finish-photo-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.tasks-window .tasks-photo-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 140px;
+  padding: 13px;
+  background: #287bd5;
+  border-radius: 12px;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+}
+
+.tasks-window .tasks-photo-button input {
+  display: none;
+}
+
+.tasks-window .tasks-photo-preview {
+  margin-top: 12px;
+  padding: 10px;
+  background: #e8f5e9;
+  border-radius: 8px;
+  color: #21623c;
+  overflow-wrap: anywhere;
+}

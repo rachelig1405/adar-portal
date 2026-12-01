@@ -205,6 +205,106 @@ def manager_inbox(me=Depends(identity)):
     return [{"id": r["id"], "fields": r.get("fields", {})} for r in data
             if r.get("fields", {}).get("סטטוס") in {"ממתינה לטיפול מנהל", "ממתינה לשיבוץ"}]
 
+@router.post("/assignments/{assignment_id}/finish-photo")
+async def upload_finish_photo(
+    assignment_id: str,
+    file: UploadFile = File(...),
+    me=Depends(worker_identity)
+):
+    if not is_record_id(assignment_id):
+        raise HTTPException(422, "מזהה שיבוץ אינו תקין")
+
+    assignment = airtable(
+        "GET",
+        "AIRTABLE_TASK_ASSIGNMENTS_TABLE",
+        record=assignment_id
+    )
+
+    fields = assignment.get("fields", {})
+
+    # רק המחסנאי הפעיל שהמשימה שובצה אליו
+    if me["id"] not in (fields.get("עובד מבצע") or []):
+        raise HTTPException(403, "אין הרשאה להעלות תמונה למשימה")
+
+    if fields.get("סטטוס ביצוע") != "בביצוע":
+        raise HTTPException(
+            409,
+            "אפשר לצרף צילום סיום רק למשימה בביצוע"
+        )
+
+    existing = fields.get("תמונות סיום") or []
+
+    if len(existing) >= 10:
+        raise HTTPException(
+            422,
+            "ניתן לצרף עד 10 תמונות סיום"
+        )
+
+    content = await file.read(MAX_PHOTO + 1)
+
+    if not content or len(content) > MAX_PHOTO:
+        raise HTTPException(
+            413,
+            "יש לצרף תמונה בגודל עד 10MB"
+        )
+
+    if content.startswith(b"\xff\xd8\xff"):
+        mime, ext = "image/jpeg", "jpg"
+    elif content.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime, ext = "image/png", "png"
+    elif content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        mime, ext = "image/webp", "webp"
+    else:
+        raise HTTPException(
+            415,
+            "נתמכות תמונות JPG, PNG או WEBP בלבד"
+        )
+
+    config_data = config()
+
+    upload_url = (
+        f"{FILE_URL}/{config_data['AIRTABLE_BASE_ID']}/"
+        f"{assignment_id}/"
+        f"{quote('תמונות סיום', safe='')}/uploadAttachment"
+    )
+
+    try:
+        result = requests.post(
+            upload_url,
+            headers={
+                "Authorization":
+                    f"Bearer {config_data['AIRTABLE_TOKEN']}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "contentType": mime,
+                "filename": (
+                    f"task_finish_{assignment_id}_"
+                    f"{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+                    f".{ext}"
+                ),
+                "file": base64.b64encode(content).decode("ascii")
+            },
+            timeout=90
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(
+            502,
+            "שגיאת תקשורת בהעלאת תמונת הסיום"
+        ) from exc
+
+    if not result.ok:
+        logger.error(
+            "Task finish photo upload failed status=%s",
+            result.status_code
+        )
+        raise HTTPException(
+            502,
+            f"שמירת תמונת הסיום נכשלה ({result.status_code})"
+        )
+
+    return {"success": True}
+
 
 @router.get("/workers")
 def task_workers(me=Depends(identity)):
@@ -377,6 +477,10 @@ def my_tasks(me=Depends(worker_identity)):
 
             # תמונות הפתיחה מטבלת משימות
             "photos": task.get("תמונות פתיחה") or [],
+            "photo_required_at_finish": (
+    task.get("צילום בסיום חובה") is True
+),
+            "finish_photos": fields.get("תמונות סיום") or [],
 
             # פרטי השיבוץ
             "status": fields.get("סטטוס ביצוע", "לא ידוע"),
@@ -413,9 +517,23 @@ def change_state(assignment_id: str, action: str, me=Depends(worker_identity)):
         raise HTTPException(409, "אי אפשר לבצע פעולה זו במצב הנוכחי")
     task_id = (f.get("משימה") or [None])[0]
     if action == "finish" and task_id:
-        task = airtable("GET", "AIRTABLE_TASKS_TABLE", record=task_id)
-        if task.get("fields", {}).get("צילום בסיום חובה") is True:
-            raise HTTPException(409, "משימה זו מחייבת צילום סיום; יש לחבר תחילה את מנגנון צילום הסיום")
+        task = airtable(
+            "GET",
+            "AIRTABLE_TASKS_TABLE",
+            record=task_id
+        )
+
+    photo_required = (
+        task.get("fields", {}).get("צילום בסיום חובה") is True
+    )
+
+    finish_photos = f.get("תמונות סיום") or []
+
+    if photo_required and not finish_photos:
+        raise HTTPException(
+            409,
+            "חובה להעלות תמונת סיום לפני סגירת המשימה"
+        )
     airtable("PATCH", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id,
              fields={"סטטוס ביצוע": to_status, timestamp_field: now_utc()})
     return {"success": True, "status": to_status}

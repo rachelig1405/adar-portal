@@ -550,15 +550,15 @@ def change_state(assignment_id: str, action: str, me=Depends(worker_identity)):
             record=task_id
         )
 
-    photo_required = (
-        task.get("fields", {}).get("צילום בסיום חובה") is True
-    )
+        photo_required = (
+            task.get("fields", {}).get("צילום בסיום חובה") is True
+        )
 
-    finish_photos = f.get("תמונות סיום") or []
+        finish_photos = f.get("תמונות סיום") or []
 
-    if photo_required and not finish_photos:
-        raise HTTPException(
-            409,
+        if photo_required and not finish_photos:
+            raise HTTPException(
+                409,
             "חובה להעלות תמונת סיום לפני סגירת המשימה"
         )
     airtable("PATCH", "AIRTABLE_TASK_ASSIGNMENTS_TABLE", record=assignment_id,

@@ -103,22 +103,73 @@ if (manager && new Date(dueAt).getTime() <= Date.now()) {
     finally { setBusy(false); }
   }
 
-  async function doAction(id, action) {
-    setBusy(true); setError("");
-    try { await request(`/assignments/${id}/${action}`, {
-  method: "POST",
-  ...(action === "finish"
-    ? {
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          note: finishNotes[id] || ""
-        })
+  
+async function doAction(id, action) {
+  if (busy) return;
+
+  setBusy(true);
+  setError("");
+
+  try {
+    const response = await request(
+      `/assignments/${id}/${action}`,
+      {
+        method: "POST",
+        ...(action === "finish"
+          ? {
+              headers: {
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                note: finishNotes[id] || ""
+              })
+            }
+          : {})
       }
-    : {})
-}); }
-    catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+    );
+
+    // עדכון מיידי של הכרטיס אחרי אישור מהשרת
+    setMine((prev) => {
+      if (action === "finish") {
+        // משימה שהושלמה מוסרת מרשימת המשימות הפעילות
+        return prev.filter((task) => task.id !== id);
+      }
+
+      return prev.map((task) => {
+        if (task.id !== id) return task;
+
+        return {
+          ...task,
+          status: response.status
+        };
+      });
+    });
+
+    if (action === "accept") {
+      setNotice("המשימה אושרה בהצלחה");
+    }
+
+    if (action === "start") {
+      setNotice("המשימה התחילה בהצלחה");
+    }
+
+    if (action === "finish") {
+      setNotice("המשימה הסתיימה בהצלחה");
+
+      setFinishNotes((prev) => {
+        const updated = { ...prev };
+        delete updated[id];
+        return updated;
+      });
+    }
+
+  } catch (err) {
+    setError(err.message || "עדכון המשימה נכשל");
+  } finally {
+    setBusy(false);
   }
+}
+
 
 async function finishTaskWithPhoto(task) {
   const photo = finishPhotoFiles[task.id];

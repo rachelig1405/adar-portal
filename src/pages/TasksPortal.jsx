@@ -828,6 +828,148 @@ async function rejectInboxTask(taskId) {
         </div>
       );
     })}
+
+<div className="tasks-fixed-section">
+  <h3>📌 משימות קבועות לשיבוץ חוזר</h3>
+
+  {inbox.fixed.length === 0 && (
+    <p>אין כרגע משימות קבועות.</p>
+  )}
+
+  {inbox.fixed.map((task) => {
+    const fields = task.fields || {};
+    const isManaging = managingTaskId === task.id;
+
+    return (
+      <div className="tasks-my-card" key={task.id}>
+        <div className="tasks-my-card-header">
+          <h4>{fields["שם משימה"] || "משימה ללא שם"}</h4>
+          <span className="tasks-status">משימה קבועה</span>
+        </div>
+
+        <p className="tasks-description">
+          {fields["תיאור משימה"]}
+        </p>
+
+        <div className="tasks-meta">
+          <span>עדיפות: {fields["עדיפות"] || "רגילה"}</span>
+
+          {fields["מחסן"] && (
+            <span>מחסן: {fields["מחסן"]}</span>
+          )}
+        </div>
+
+        {(fields["תמונת פתיחה"] || []).length > 0 && (
+          <div className="tasks-photo-gallery">
+            {fields["תמונת פתיחה"].map((photo) => (
+              <a
+                key={photo.id}
+                href={photo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <img
+                  src={photo.thumbnails?.large?.url || photo.url}
+                  alt="תמונת המשימה הקבועה"
+                />
+              </a>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="tasks-action-button"
+          disabled={busy}
+          onClick={() => {
+            setManagingTaskId(isManaging ? null : task.id);
+            setInboxWorkerIds([]);
+            setInboxWorkerChoice("");
+            setInboxDueAt("");
+          }}
+        >
+          {isManaging ? "סגור שיבוץ" : "👥 שבץ משימה קבועה"}
+        </button>
+
+        {isManaging && (
+          <div className="tasks-manager-fields">
+            <label>בחר עובדי מחסן</label>
+
+            <div className="tasks-worker-select-row">
+              <select
+                value={inboxWorkerChoice}
+                disabled={busy}
+                onChange={(e) => setInboxWorkerChoice(e.target.value)}
+              >
+                <option value="">בחר עובד מחסן</option>
+
+                {workers
+                  .filter((w) => !inboxWorkerIds.includes(w.id))
+                  .map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+              </select>
+
+              <button
+                type="button"
+                className="tasks-tab"
+                disabled={busy || !inboxWorkerChoice}
+                onClick={() => {
+                  setInboxWorkerIds((prev) => [
+                    ...prev,
+                    inboxWorkerChoice
+                  ]);
+                  setInboxWorkerChoice("");
+                }}
+              >
+                + הוסף
+              </button>
+            </div>
+
+            <div className="tasks-selected-workers">
+              {inboxWorkerIds.map((id) => (
+                <div className="tasks-worker-chip" key={id}>
+                  <span>
+                    {workers.find((w) => w.id === id)?.name || id}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      setInboxWorkerIds((prev) =>
+                        prev.filter((x) => x !== id)
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <label>תאריך ושעת יעד</label>
+
+            <input
+              type="datetime-local"
+              value={inboxDueAt}
+              disabled={busy}
+              onChange={(e) => setInboxDueAt(e.target.value)}
+            />
+
+            <p className="form-message">
+              השיבוץ החוזר יופעל לאחר התאמת השרת
+              ליצירת שיבוצים חדשים למשימות קבועות.
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  })}
+</div>
+
   </div>
 )}
 

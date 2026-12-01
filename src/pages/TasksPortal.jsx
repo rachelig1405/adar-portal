@@ -368,7 +368,7 @@ async function rejectInboxTask(taskId) {
                     className={`tasks-tab ${tab === "inbox" ? "active" : ""}`}
                     onClick={() => setTab("inbox")}
                 >
-                    📥 בקשות הנהל ושיבוץ משימות
+                    📥 בקשות למנהל ושיבוץ משימות
                 </button>
                 )}
 

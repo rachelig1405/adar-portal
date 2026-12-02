@@ -450,15 +450,16 @@ async function rejectInboxTask(taskId) {
                  
                 
                 <div className="picker-section">
-                <label>תאריך ושעת יעד לתחילת המשימה</label>
-
-                <input
+                                  
+                  <label>תאריך ושעת יעד לתחילת המשימה</label>
+                  <input
                     type="datetime-local"
-                    value={dueAt}
-                    onChange={(e) => setstartDueAt(e.target.value)}
+                    value={startDueAt}
+                    onChange={(e) => setStartDueAt(e.target.value)}
                     disabled={busy}
                     required
-                />
+                  />
+
                 </div>
 
                 <div className="picker-section">

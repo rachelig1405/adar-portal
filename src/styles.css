@@ -3521,3 +3521,47 @@
   border-radius: 8px;
   font-weight: 800;
 }
+
+/* כפתור חזרה לתפריט הראשי */
+
+.portal-back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+
+  padding: 13px 22px;
+  margin: 0 0 20px 0;
+
+  border: none;
+  border-radius: 14px;
+
+  background: linear-gradient(
+    135deg,
+    #2779d4,
+    #58a6f5
+  );
+
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+
+  cursor: pointer;
+  box-shadow: 0 5px 14px rgba(39, 121, 212, 0.2);
+
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.portal-back-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(39, 121, 212, 0.3);
+}
+
+.portal-back-button:active {
+  transform: translateY(0);
+}
+
+.portal-back-button:focus-visible {
+  outline: 3px solid #94c8ff;
+  outline-offset: 3px;
+}

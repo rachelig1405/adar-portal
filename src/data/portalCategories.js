@@ -39,7 +39,8 @@ export const PORTAL_CATEGORIES = [
     color: "yellow",
     keys: [
       "TasksPortal",
-      "dashboard"
+      "dashboard",
+      "DailyAreaScan",
     ]
   },
   {

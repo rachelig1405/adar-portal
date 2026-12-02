@@ -273,19 +273,18 @@ const selectedCategory =
               <p>בחר פעולה לפתיחה בתוך הפורטל</p>
             </div>
           </div>
-          {selectedCategory && (
+           
+{selectedCategory && (
   <button
     type="button"
+    className="portal-back-button"
     onClick={() => setActiveCategory(null)}
-    style={{
-      marginBottom: 20,
-      padding: "12px 20px",
-      cursor: "pointer"
-    }}
   >
-    ↩ חזרה לתפריט הראשי
+    <span>➜</span>
+    חזרה לתפריט הראשי
   </button>
 )}
+
 
           
 <div className="actions-grid">

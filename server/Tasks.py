@@ -539,6 +539,7 @@ def my_tasks(me=Depends(worker_identity)):
             "description": task.get("תיאור משימה", ""),
             "priority": task.get("עדיפות", ""),
             "warehouse": task.get("מחסן", ""),
+            "execution_type": task.get("מזהה תהליך") or "regular",
 
             # תאריך היעד נלקח משיבוצי משימות
             "due_at": fields.get("תאריך יעד"),

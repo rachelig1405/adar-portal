@@ -30,6 +30,7 @@ import ExportMissingFactoryReport from "./ExportMissingFactoryReportButton";
 import ContainerUnloading from "./ContainerUnloading";
 import ComaxImageConverter from "./ComaxImageConverter";
 import TasksPortal from "./TasksPortal";
+import { buildPortalCategories } from "../data/portalCategories";
 const INTERNAL_COMPONENTS = {
   ForecastOrders:ForecastOrders,
   newOrder: NewOrder,
@@ -74,10 +75,17 @@ import { API_URL } from "../config"; // אם עדיין לא מיובא
 export default function Portal({ user, onLogout ,onSwitchUser}) {
   const [activeAction, setActiveAction] = useState(null);
   const { unreadCount } = useChat();
+  const [activeCategory, setActiveCategory] = useState(null);
 
   const menu = useMemo(() => {
     return getMenu(user.role);
   }, [user.role]);
+  const categories = useMemo(() => {
+  return buildPortalCategories(menu);
+}, [menu]);
+
+const selectedCategory =
+  categories.find((group) => group.id === activeCategory) || null;
 
   const activeMenuItem = useMemo(() => {
     if (!activeAction) {
@@ -265,16 +273,45 @@ export default function Portal({ user, onLogout ,onSwitchUser}) {
               <p>בחר פעולה לפתיחה בתוך הפורטל</p>
             </div>
           </div>
+          {selectedCategory && (
+  <button
+    type="button"
+    onClick={() => setActiveCategory(null)}
+    style={{
+      marginBottom: 20,
+      padding: "12px 20px",
+      cursor: "pointer"
+    }}
+  >
+    ↩ חזרה לתפריט הראשי
+  </button>
+)}
 
-          <div className="actions-grid">
-            {menu.map((item) => (
-              <ActionCard
-                key={item.key}
-                item={item}
-                onClick={() => handleAction(item)}
-              />
-            ))}
-          </div>
+          
+<div className="actions-grid">
+  {selectedCategory
+    ? selectedCategory.items.map((item) => (
+        <ActionCard
+          key={item.key}
+          item={item}
+          onClick={() => handleAction(item)}
+        />
+      ))
+    : categories.map((group) => (
+        <ActionCard
+          key={group.id}
+          item={{
+            key: `category-${group.id}`,
+            title: group.title,
+            subtitle: group.subtitle,
+            icon: group.icon,
+            color: group.color
+          }}
+          onClick={() => setActiveCategory(group.id)}
+        />
+      ))}
+</div>
+
         </section>
       </main>
 

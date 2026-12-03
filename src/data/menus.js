@@ -78,7 +78,13 @@ const office = [
   subtitle: "",
   icon: "📄",
   color:"pink"},
-  {key:"activeInvoiceScaenario",title:"הורדת חשבוניות מהמייל",subtitle:"", icon: "📩",color:"yellow", url:LINKS.active_invoices_scenario}
+  {key:"activeInvoiceScaenario",title:"הורדת חשבוניות מהמייל",subtitle:"", icon: "📩",color:"yellow", url:LINKS.active_invoices_scenario},
+  {key: "TasksPortal",
+  title: "מנהל המשימות",
+  subtitle: "",
+  icon: "📋",
+  color:"blue"}
+  
 ];
 const admin=[
     { key:"newCustomer", title:"לקוח חדש", subtitle:"פתיחת לקוח חדש", icon:"👤", color:"green", url:LINKS.newCustomer },
@@ -132,7 +138,13 @@ const other=[
   {key:"ExportMissingFactoryReport",title:"ייצוא דוח ניתוח חוסרים עוז והדר",subtitle:"", icon: "📙",color:"pink"},
 
   {key:"ComaxImageConverter",title:"כיווץ תמונות לקומקס",subtitle:"", icon: "🖼️",color:"blue"},
-  {key:"ImagesToExcel",title:"יצירת קובץ תמונות",subtitle:"", icon: "🖼️",color:"green"}
+  {key:"ImagesToExcel",title:"יצירת קובץ תמונות",subtitle:"", icon: "🖼️",color:"green"},
+  {key: "TasksPortal",
+  title: "מנהל המשימות",
+  subtitle: "",
+  icon: "📋",
+  color:"blue"}
+  
 
  
 ];

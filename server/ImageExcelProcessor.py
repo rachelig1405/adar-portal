@@ -6,7 +6,7 @@ import time
 import traceback
 from io import BytesIO
 from pathlib import Path
-
+import shutil
 import xlsxwriter
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -108,6 +108,10 @@ def main(job_id):
             (job_dir / 'errors.json').write_text(json.dumps(failed, ensure_ascii=False, indent=2), encoding='utf-8')
         state.update(status='done', progress=total, embedded=succeeded, failed=len(failed), result_file=output_final.name)
         write_json_atomic(status_file, state)
+        uploads_dir = job_dir / "uploads"
+
+        if uploads_dir.exists():
+            shutil.rmtree(uploads_dir)
     except Exception as exc:
         state.update(status='failed', error=str(exc)[:1000])
         write_json_atomic(status_file, state)

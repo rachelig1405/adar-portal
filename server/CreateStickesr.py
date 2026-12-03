@@ -350,7 +350,10 @@ def local_file_to_data_uri(path_value: str) -> str:
 def get_logo_data_uri():
     logo_path = Path(__file__).parent / "לוגו.jpeg"
     return local_file_to_data_uri(str(logo_path))
-def barcode_url(barcode_value: str) -> str:
+def barcode_url(
+    barcode_value: str,
+    barcode_folder: Path
+) -> str:
     """
     יוצר ברקוד EAN-13 באמצעות Zint ומחזיר Data URI מסוג SVG.
     עובד עם zint.exe ב-Windows ועם zint ב-Linux/Render.
@@ -362,9 +365,15 @@ def barcode_url(barcode_value: str) -> str:
             f"ברקוד EAN-13 חייב להכיל בדיוק 13 ספרות. התקבל: {digits}"
         )
 
-    barcode_folder = Path(__file__).parent / "_barcodes"
-    barcode_folder.mkdir(parents=True, exist_ok=True)
-    svg_path = barcode_folder / f"{digits}_h39_g5_t1.svg"
+    barcode_folder.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+    svg_path = (
+        barcode_folder /
+        f"{digits}_h39_g5_t1.svg"
+    )
 
     if not svg_path.exists():
         zint_exe = get_zint_executable()
@@ -1040,8 +1049,13 @@ WARNING_EXTRA_HTML = {
     """
 }
 
-
-async def render_templates(row, product_dir: Path, browser, photo_data: str = ""):
+async def render_templates(
+    row,
+    product_dir: Path,
+    browser,
+    barcode_folder: Path,
+    photo_data: str = ""
+):
     sku = val(row, COL_SKU)
     item_no = val(row, COL_ITEM_NO)
     pcs = val(row, COL_PCS)
@@ -1085,7 +1099,10 @@ async def render_templates(row, product_dir: Path, browser, photo_data: str = ""
         "pcs": pcs,
         "cbm": cbm,
         "barcode": clean_digits(barcode_value),
-        "barcode_url": barcode_url(barcode_value),
+        "barcode_url": barcode_url(
+    barcode_value,
+    barcode_folder
+),
         "barcode_first": barcode_first,
         "barcode_left": barcode_left,
         "barcode_right": barcode_right,
@@ -1158,9 +1175,12 @@ async def process_excel(
     output_root = Path(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
 
-    barcode_cache_folder = Path(__file__).parent / "_barcodes"
-    if barcode_cache_folder.exists():
-        shutil.rmtree(barcode_cache_folder, ignore_errors=True)
+    barcode_cache_folder = output_root / "_barcodes"
+
+    barcode_cache_folder.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
     old_folder_errors = []
 
@@ -1259,7 +1279,15 @@ async def process_excel(
                         local_file_to_data_uri(str(photo_path)) if photo_path else ""
                     )
 
-                    await render_templates(row, product_dir, browser, photo_data=photo_data)
+                    
+                    await render_templates(
+                        row,
+                        product_dir,
+                        browser,
+                        barcode_folder=barcode_cache_folder,
+                        photo_data=photo_data
+                    )
+
                     created_products += 1
               
 

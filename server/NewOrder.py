@@ -260,6 +260,7 @@ async def import_orders_excel(
             picking_rows_cardboard=picking_rows_cardboard+row_cardboard/4
         else:
             picking_rows_cardboard=picking_rows_cardboard+1
+        print(f"PICKING LOG | קרטונים בשורה: {row_cardboard} | סה״כ קרטונים: {cardboard} | שורות ליקוט: {picking_rows} | שורות ליקוט משוקללות: {picking_rows_cardboard:.2f}", flush=True)
 
     # האם קיימת שורה הבאה?\
         if i + 1 < len(data_rows):

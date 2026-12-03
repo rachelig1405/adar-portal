@@ -6,7 +6,7 @@ import { API_URL } from "../config";
 export default function TasksPortal({ onClose, user }) {
   const manager = ["manager", "admin"].includes(String(user?.role || "").toLowerCase());
   const [tab, setTab] = useState("create");
-  const [form, setForm] = useState({ title: "", description: "", warehouse: "", priority: "רגילה", photo_required_at_finish: false });
+  const [form, setForm] = useState({ title: "", description: "", warehouse: "", priority: "רגילה", photo_required_at_finish: false,state_tamplate: false });
   const [photos, setPhotos] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -480,6 +480,7 @@ async function rejectInboxTask(taskId) {
             <label>עדיפות</label><select value={form.priority} onChange={e => setForm(f => ({ ...f, priority: e.target.value }))}>{["רגילה", "גבוהה", "דחופה"].map(x => <option key={x}>{x}</option>)}</select>
 
             <label><input type="checkbox" checked={form.photo_required_at_finish} onChange={e => setForm(f => ({ ...f, photo_required_at_finish: e.target.checked }))}/> חובה לצרף צילום בסיום</label>
+            <label><input type="checkbox" checked={form.state_tamplate} onChange={e => setForm(f => ({ ...f, state_tamplate: e.target.checked }))}/>תבנית משימה קבועה</label>
             <label>תמונות פתיחת המשימה (עד 10)</label>
             <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => setPhotos(Array.from(e.target.files || []).slice(0, 10))}/>
             <div>{photos.length} תמונות נבחרו</div>

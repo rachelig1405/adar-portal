@@ -177,6 +177,7 @@ def create_task(body: TaskCreate, me=Depends(worker_identity)):
         "עדיפות": body.priority,
         "סטטוס": "ממתינה לשיבוץ" if manager else "ממתינה לטיפול מנהל",
         "צילום בסיום חובה": body.photo_required_at_finish,
+        "תבנית קבועה":body.state_tamplate
     }
     if body.warehouse:
         fields["מחסן"] = body.warehouse.strip()

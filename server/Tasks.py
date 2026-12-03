@@ -360,24 +360,21 @@ async def upload_finish_photo(
 def task_workers(me=Depends(identity)):
     require_manager(me)
 
-    all_workers = list_records("AIRTABLE_WORKERS_TABLE")
+    records = list_records(
+        "AIRTABLE_WORKERS_TABLE",
+        formula="AND({פעיל}=TRUE(), {שם}!='')"
+    )
 
-    result = []
-
-    for record in all_workers:
-        fields = record.get("fields", {})
-
-        is_active = fields.get("פעיל") is True
-        role = str(fields.get("תפקיד") or "").strip().lower()
-        name = str(fields.get("שם") or "").strip()
-
-        if is_active and role == "warehouse" and name:
-            result.append({
+    return sorted(
+        [
+            {
                 "id": record["id"],
-                "name": name
-            })
-
-    return sorted(result, key=lambda x: x["name"])
+                "name": record["fields"]["שם"].strip()
+            }
+            for record in records
+        ],
+        key=lambda x: x["name"]
+    )
 
 @router.post("/{task_id}/assign")
 def assign_task(task_id: str, body: AssignRequest, me=Depends(identity)):

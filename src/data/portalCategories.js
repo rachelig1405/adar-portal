@@ -72,7 +72,8 @@ export const PORTAL_CATEGORIES = [
     keys: [
       "stickers",
       "OZstickers",
-      "ComaxImageConverter"
+      "ComaxImageConverter",
+      "ImagesToExcel"
     ]
   },
   {

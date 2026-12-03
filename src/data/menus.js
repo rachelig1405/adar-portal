@@ -131,7 +131,8 @@ const other=[
   {key:"activeScaenario",title:"הורדת מיילים עוז והדר",subtitle:"", icon: "📩",color:"yellow", url:LINKS.active_scenario},
   {key:"ExportMissingFactoryReport",title:"ייצוא דוח ניתוח חוסרים עוז והדר",subtitle:"", icon: "📙",color:"pink"},
 
-  {key:"ComaxImageConverter",title:"כיווץ תמונות לקומקס",subtitle:"", icon: "🖼️",color:"blue"}
+  {key:"ComaxImageConverter",title:"כיווץ תמונות לקומקס",subtitle:"", icon: "🖼️",color:"blue"},
+  {key:"ImagesToExcel",title:"יצירת קובץ תמונות",subtitle:"", icon: "🖼️",color:"green"}
 
  
 ];

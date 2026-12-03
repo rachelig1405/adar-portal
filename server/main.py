@@ -17,7 +17,12 @@ from fastapi import BackgroundTasks
 from pathlib import Path
 from fastapi import Depends
 from Auth import current_user, clear_user_cache,active_worker
-
+from ImageExcelAPI import (
+    router as image_excel_router,
+    start_scheduler,
+    begin_priority,
+    end_priority,
+)
 
 env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path)
@@ -107,10 +112,24 @@ app.include_router(
     build_container_unloading_router()
 )
 app.include_router(tasks_router)
+app.include_router(image_excel_router)
+# הפעלת מנהל התור בעת עליית השרת
+@app.on_event("startup")
+def startup_image_excel():
+    start_scheduler()
 #הגדרת סשין
 
 SESSION_SECRET = os.environ["SESSION_SECRET_KEY"]
-
+#הבקשות הקריטיות והדחופות בתור
+CRITICAL_IMAGE_PRIORITY_PATHS = {
+    "/api/orders/start-picking",
+    "/api/orders/end-picking",
+    "/api/orders/check",
+    "/api/orders/loading",
+    "/api/loading/scan",
+    "/api/loading/start",
+    "/api/loading/finish",
+}
 app.add_middleware(
     SessionMiddleware,
     secret_key=SESSION_SECRET,
@@ -131,6 +150,27 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def prioritize_warehouse_operations(
+    request: Request,
+    call_next
+):
+    critical = (
+        request.url.path
+        in CRITICAL_IMAGE_PRIORITY_PATHS
+    )
+
+    if critical:
+        begin_priority()
+
+    try:
+        return await call_next(request)
+
+    finally:
+        if critical:
+            end_priority()
+
 
 
 @app.get("/")

@@ -31,6 +31,7 @@ import ContainerUnloading from "./ContainerUnloading";
 import ComaxImageConverter from "./ComaxImageConverter";
 import TasksPortal from "./TasksPortal";
 import { buildPortalCategories } from "../data/portalCategories";
+import ImagesToExcel from "./ImagesToExcel";
 const INTERNAL_COMPONENTS = {
   ForecastOrders:ForecastOrders,
   newOrder: NewOrder,
@@ -50,7 +51,8 @@ const INTERNAL_COMPONENTS = {
   ExportMissingFactoryReport:ExportMissingFactoryReport,
   ContainerUnloading:ContainerUnloading,
   ComaxImageConverter:ComaxImageConverter,
-  TasksPortal:TasksPortal
+  TasksPortal:TasksPortal,
+  ImagesToExcel:ImagesToExcel
 
 };
 

@@ -159,6 +159,7 @@ class TaskCreate(BaseModel):
     warehouse: str | None = Field(default=None, max_length=100)
     priority: Literal["רגילה", "גבוהה", "דחופה"] = "רגילה"
     photo_required_at_finish: bool = False
+    state_tamplate: bool = False
 
 
 class AssignRequest(BaseModel):

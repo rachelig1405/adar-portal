@@ -25,6 +25,11 @@ export default function CheckOrder({ onClose ,user}) {
   const [orderSearch, setOrderSearch] = useState("");
   const invoiceVideoRef = useRef(null);
   const invoiceControlsRef = useRef(null);
+  const [locationScans, setLocationScans] = useState([]);
+  const [locationCameraOpen, setLocationCameraOpen] = useState(false);
+
+  const locationVideoRef = useRef(null);
+  const locationControlsRef = useRef(null);
 
   const [
     invoiceCameraOpen,
@@ -460,6 +465,25 @@ try {
 
     setSaving(true);
     setError("");
+    const expected = Number(selectedOrder.quantity);
+    const scanned = locationScans.length;
+
+    if (!Number.isInteger(expected) || expected < 0) {
+      setError("לא ניתן לקבוע את מספר המשטחים הצפוי להזמנה");
+      return;
+    }
+
+    if (scanned !== expected) {
+      const confirmed = window.confirm(
+        `מספר המשטחים שסרקת (${scanned}) שונה ` +
+        `ממספר המשטחים הצפוי להזמנה (${expected}).\n` +
+        `האם לעדכן את מספר המשטחים בהזמנה?`
+      );
+
+      if (!confirmed) {
+        return;
+      }
+    }
 
     try {
       const response = await fetch(

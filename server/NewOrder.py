@@ -274,6 +274,9 @@ async def import_orders_excel(
 
             # דילוג על שורה ריקה
             if not order_number and not customer_number:
+                cardboard = 0
+                picking_rows = 0
+                picking_rows_cardboard = 0
                 continue
 
             try:

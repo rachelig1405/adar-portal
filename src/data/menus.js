@@ -126,6 +126,11 @@ const admin=[
   title: "מנהל המשימות",
   subtitle: "",
   icon: "📋",
+  color:"pink"},
+   {key: "Pilot",
+  title: "ניסיון",
+  subtitle: "",
+  icon: "📋",
   color:"pink"}
  
 ];

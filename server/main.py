@@ -23,6 +23,7 @@ from ImageExcelAPI import (
     begin_priority,
     end_priority,
 )
+from  OrderCollections.Check import router as pallet_check_router
 
 env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path)
@@ -113,6 +114,7 @@ app.include_router(
 )
 app.include_router(tasks_router)
 app.include_router(image_excel_router)
+app.include_router(pallet_check_router)
 # הפעלת מנהל התור בעת עליית השרת
 @app.on_event("startup")
 def startup_image_excel():

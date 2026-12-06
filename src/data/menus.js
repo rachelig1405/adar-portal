@@ -209,5 +209,6 @@ export function getMenu(role) {
   if (role === "office") return office;
   if (role === "admin") return admin;
   if (role === "other") return other;
+  if (role === "picker") return picker;
   return [...office, ...warehouse.filter(w => !office.find(o => o.key === w.key))];
 }

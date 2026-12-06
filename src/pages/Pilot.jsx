@@ -135,6 +135,11 @@ export default function Pilot({ onClose ,user}) {
         `${API_URL}/api/pallet-check/order/${encodeURIComponent(order.id)}/expected`,
         { credentials: "include" }
       );
+      console.log(
+  "PALLET EXPECTED AUTH:",
+  response.status,
+  response.url
+);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "לא ניתן לקרוא את כמות המשטחים");
       setExpectedPallets(data.expected);
@@ -196,6 +201,28 @@ export default function Pilot({ onClose ,user}) {
     try { locationControlsRef.current?.stop(); } catch {}
     locationVideoRef.current?.srcObject?.getTracks?.().forEach(track => track.stop());
   }, []);
+  useEffect(() => {
+  async function checkAuth() {
+    try {
+      const response = await fetch(
+        `${API_URL}/api/auth/me`,
+        {
+          credentials: "include"
+        }
+      );
+
+      const data = await response.json();
+
+      console.log("AUTH STATUS:", response.status);
+      console.log("AUTH DATA:", data);
+
+    } catch (error) {
+      console.error("AUTH ERROR:", error);
+    }
+  }
+
+  checkAuth();
+}, []);
 
 
 

@@ -68,7 +68,7 @@ function getRoleTitle(role) {
     manager: "מנהל מחסן",
     admin: "מנהל מערכת",
     other: "",
-    Picker:"מלקט"
+    picker:"מלקט"
   };
 
   return roleTitles[role] || "עובד";

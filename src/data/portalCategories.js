@@ -18,7 +18,8 @@ export const PORTAL_CATEGORIES = [
       "ScanLoading",
       "OrderStickers",
       "UpdateInvoice",
-      "Pilot"
+      "Pilot",
+      "StartPickingForPicker"
     ]
   },
   {

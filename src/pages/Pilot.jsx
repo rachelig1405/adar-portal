@@ -609,6 +609,30 @@ try {
       setSaving(false);
     }
   }
+  useEffect(() => {
+  async function checkAuth() {
+    try {
+      const response = await fetch(
+        `${API_URL}/api/auth/me`,
+        {
+          credentials: "include"
+        }
+      );
+
+      const data = await response.json();
+
+      alert(
+        "AUTH STATUS: " + response.status +
+        "\nUSER: " + (data.user?.name || "לא מזוהה")
+      );
+
+    } catch (error) {
+      alert("AUTH ERROR: " + error.message);
+    }
+  }
+
+  checkAuth();
+}, []);
 
   return (
     <div className="modal-backdrop">

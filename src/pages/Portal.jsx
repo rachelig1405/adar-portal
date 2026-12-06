@@ -32,6 +32,7 @@ import ComaxImageConverter from "./ComaxImageConverter";
 import TasksPortal from "./TasksPortal";
 import { buildPortalCategories } from "../data/portalCategories";
 import ImagesToExcel from "./ImagesToExcel";
+import Pilot from "./Pilot";
 const INTERNAL_COMPONENTS = {
   ForecastOrders:ForecastOrders,
   newOrder: NewOrder,
@@ -52,7 +53,8 @@ const INTERNAL_COMPONENTS = {
   ContainerUnloading:ContainerUnloading,
   ComaxImageConverter:ComaxImageConverter,
   TasksPortal:TasksPortal,
-  ImagesToExcel:ImagesToExcel
+  ImagesToExcel:ImagesToExcel,
+  Pilot:Pilot
 
 };
 

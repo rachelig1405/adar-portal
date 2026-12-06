@@ -16,7 +16,7 @@ import {
 import OrderBarcode from "./OrderBarcode";
 import { API_URL } from "../config";
 
-export default function CheckOrder({ onClose ,user}) {
+export default function Pilot({ onClose ,user}) {
   const [orders, setOrders] = useState([]);
   const [amount, setAmount] = useState("");
    const [notes, setNotes] = useState("");

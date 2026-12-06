@@ -54,6 +54,57 @@ const warehouse = [
  
   
 ];
+const picker = [
+  { key:"StartPickingForPicker", title:"תחילת ליקוט", subtitle:"פתיחת תהליך ליקוט להזמנה", icon:"🟢", color:"green", url:LINKS.startPicking },
+  { key:"endPicking", title:"סיום ליקוט", subtitle:"עדכון סיום ליקוט", icon:"✅", color:"blue", url:LINKS.endPicking },
+  {key:"check", title:"בדיקת הזמנה", subtitle:"עדכון בדיקת הזמנה", icon:"✅", color:"yellow", url:LINKS.check},
+  { key:"loading", title:"העמסה", subtitle:"עדכון העמסת הזמנה", icon:"🚚", color:"pink", url:LINKS.loading },
+ 
+  
+  {key:"OrderStickers",title: "הדפסת מדבקות",subtitle:"",icon: "📰",color:"blue"},
+  {
+  key: "generalChat",
+  title: "צ׳אט עובדים",
+  subtitle: "התכתבות כללית בין עובדי החברה",
+  icon: "💬",
+  color:"yellow"
+},
+{key: "UpdateInvoice",
+  title: "עדכון חשבונית",
+  subtitle: "",
+  icon: "📄",
+  color:"pink"},
+  {key: "timeClock",
+  title: "עדכון כניסה ויציאה",
+  subtitle: "",
+  icon: "✅",
+  color:"green"},
+  {key: "ScanLoading",
+  title: "העמסה בסריקה",
+  subtitle: "",
+  icon: "🏁",
+  color:"blue"},
+  
+
+  {key: "DailyAreaScan",
+  title: "פתיחת יום",
+  subtitle: "",
+  icon: "🖼️",
+  color:"pink"},
+   {key: "ContainerUnloading",
+  title: "פריקת מכולות",
+  subtitle: "",
+  icon: "🚢",
+  color:"green"},
+   {key: "TasksPortal",
+  title: "מנהל המשימות",
+  subtitle: "",
+  icon: "📋",
+  color:"blue"}
+  
+ 
+  
+];
 const office = [
   { key:"newCustomer", title:"לקוח חדש", subtitle:"פתיחת לקוח חדש", icon:"👤", color:"green", url:LINKS.newCustomer },
   { key:"newOrder", title:"קליטת הזמנה", subtitle:"יצירת הזמנה חדשה", icon:"🧾", color:"blue", url:LINKS.newOrder },

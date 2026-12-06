@@ -32,6 +32,7 @@ import ComaxImageConverter from "./ComaxImageConverter";
 import TasksPortal from "./TasksPortal";
 import { buildPortalCategories } from "../data/portalCategories";
 import ImagesToExcel from "./ImagesToExcel";
+import StartPickingForPicker from "./StartPickingForPicker";
 import Pilot from "./Pilot";
 const INTERNAL_COMPONENTS = {
   ForecastOrders:ForecastOrders,
@@ -54,7 +55,8 @@ const INTERNAL_COMPONENTS = {
   ComaxImageConverter:ComaxImageConverter,
   TasksPortal:TasksPortal,
   ImagesToExcel:ImagesToExcel,
-  Pilot:Pilot
+  Pilot:Pilot,
+  StartPickingForPicker:StartPickingForPicker
 
 };
 
@@ -66,6 +68,7 @@ function getRoleTitle(role) {
     manager: "מנהל מחסן",
     admin: "מנהל מערכת",
     other: "",
+    Picker:"מלקט"
   };
 
   return roleTitles[role] || "עובד";

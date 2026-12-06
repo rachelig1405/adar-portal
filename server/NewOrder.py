@@ -213,10 +213,7 @@ async def import_orders_excel(
     cardboard=0
     picking_rows=0
     picking_rows_cardboard=0
-    existing_records = get_all_airtable_records(
-    AIRTABLE_ORDERS_TABLE,
-    fields=["מספר הזמנה"]
-)
+  
     
 
  # קריאה אחת בלבד ל-Airtable
@@ -293,6 +290,7 @@ async def import_orders_excel(
                 
                                 cardboard = 0
                                 picking_rows = 0
+                                picking_rows_cardboard = 0
                                 continue
                 
 
@@ -370,6 +368,17 @@ async def import_orders_excel(
                         "הערה",
                 )
             )
+                print(
+                    f"IMPORT ORDER | "
+                    f"order={order_number} | "
+                    f"customer={customer_number} | "
+                    f"agent={agent_name} | "
+                    f"excel_row={excel_row_number} | "
+                    f"cardboard={cardboard} | "
+                    f"picking_rows={picking_rows} | "
+                    f"weighted_rows={picking_rows_cardboard:.2f}",
+                    flush=True
+                )
                 order = OrderCreate(
                         order_number=order_number,
                         customer_id=customer_id,

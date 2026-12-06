@@ -51,7 +51,13 @@ export default function ImagesToExcel({ onClose }) {
       setJobId(created.job_id);
       for (let i = 0; i < images.length; i += BATCH_SIZE) {
         const form = new FormData();
-        images.slice(i, i + BATCH_SIZE).forEach((file) => form.append('files', file, file.name));
+        const batch = images.slice(i, i + BATCH_SIZE);
+        batch.forEach((file) => form.append('files', file, file.name));
+        // File.lastModified is milliseconds since Unix epoch from the browser.
+        // Sending it explicitly preserves the source timestamp on Render.
+        form.append('file_metadata', JSON.stringify(batch.map((file) => ({
+          last_modified_ms: file.lastModified
+        }))));
         await api(`/jobs/${created.job_id}/files`, { method: 'POST', body: form });
         setUploaded(Math.min(images.length, i + BATCH_SIZE));
       }
@@ -113,7 +119,7 @@ export default function ImagesToExcel({ onClose }) {
           <button type="button" onClick={onClose}>חזרה</button>
         </div>
         <div className="order-form" style={{display:'grid',gap:16}}>
-          <p>בחרי תיקייה. לכל תמונה תיווצר שורה עם קוד הפריט (הטקסט לפני _) ותמונה מוטמעת בתא Excel.</p>
+          <p>בחרי תיקייה. לכל מק״ט תיווצר שורה אחת. כשיש כמה תמונות לאותו מק״ט, תיבחר התמונה עם תאריך השינוי המאוחר ביותר. התאריך יוצג בעמודה C.</p>
           <label style={{display:'flex',alignItems:'center',gap:8}}>
             <input type="checkbox" style={{width:'auto'}} checked={includeSubfolders} disabled={phase!=='idle' && phase!=='error'} onChange={e => setIncludeSubfolders(e.target.checked)}/>
             לכלול גם תמונות מתיקיות משנה
@@ -128,6 +134,7 @@ export default function ImagesToExcel({ onClose }) {
             <div className="form-message">
               <strong>{phase==='queued'?'ממתין בתור':phase==='processing'?'מעבד תמונות':phase==='finalizing'?'סוגר את קובץ האקסל':'הקובץ מוכן'}</strong>
               <p>{progress.progress || 0} מתוך {progress.total || images.length} תמונות</p>
+              <p>מק״טים ייחודיים: {progress.total || 0} | כפילויות שדולגו: {progress.duplicates_skipped || 0}</p>
               <p>הוטמעו: {progress.embedded || 0} | שגיאות תמונה: {progress.failed || 0}</p>
               {phase==='processing' && <progress max={progress.total || 1} value={progress.progress || 0} style={{width:'100%'}}/>}
             </div>

@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import FileResponse
 from Auth import current_user
 
@@ -197,9 +197,23 @@ def create_job(user=Depends(authorized)):
 
 
 @router.post('/jobs/{job_id}/files')
-async def upload_files(job_id: str, files: list[UploadFile] = File(...), user=Depends(authorized)):
+async def upload_files(job_id: str, files: list[UploadFile] = File(...), file_metadata: str = Form(...), user=Depends(authorized)):
     if len(files) > 20:
         raise HTTPException(400, 'ניתן להעלות עד 20 תמונות בבקשה')
+    try:
+        metadata = json.loads(file_metadata)
+        if not isinstance(metadata, list) or len(metadata) != len(files):
+            raise ValueError('metadata length mismatch')
+        for item in metadata:
+            if not isinstance(item, dict):
+                raise ValueError('invalid metadata entry')
+            stamp = item.get('last_modified_ms')
+            if isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
+                raise ValueError('invalid lastModified')
+            if stamp < 0 or stamp > (time.time() + 86400) * 1000:
+                raise ValueError('lastModified out of range')
+    except (ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(400, 'תאריך שינוי התמונות לא התקבל בצורה תקינה')
     async with _upload_async_lock:
         d, state = owner_job(job_id, user)
         if state['status'] != 'uploading':
@@ -210,7 +224,7 @@ async def upload_files(job_id: str, files: list[UploadFile] = File(...), user=De
         batch = []
         added_bytes = 0
         try:
-            for file in files:
+            for file, meta in zip(files, metadata):
                 filename = Path((file.filename or '').replace('\\', '/')).name
                 suffix = Path(filename).suffix.lower()
                 if suffix not in ALLOWED:
@@ -230,7 +244,7 @@ async def upload_files(job_id: str, files: list[UploadFile] = File(...), user=De
                             raise HTTPException(507, 'אין מספיק מקום פנוי בדיסק')
                         await asyncio.to_thread(fp.write, chunk)
                 added_bytes += size
-                batch.append({'original_name': filename, 'stored_name': stored_name, 'size': size})
+                batch.append({'original_name': filename, 'stored_name': stored_name, 'size': size, 'last_modified_ms': int(meta['last_modified_ms'])})
             current.extend(batch)
             atomic_json(d / 'files.json', current)
             state.update(count=len(current), uploaded_bytes=state['uploaded_bytes'] + added_bytes)
@@ -262,7 +276,7 @@ async def start_job(job_id: str, user=Depends(authorized)):
 @router.get('/jobs/{job_id}/status')
 def job_status(job_id: str, user=Depends(authorized)):
     _, state = owner_job(job_id, user)
-    result = {k: state.get(k) for k in ['status', 'count', 'progress', 'total', 'embedded', 'failed', 'error']}
+    result = {k: state.get(k) for k in ['status', 'count', 'progress', 'total', 'embedded', 'failed', 'duplicates_skipped', 'error']}
     result['paused'] = state.get('status') == 'processing' and PAUSE_FILE.exists()
     return result
 

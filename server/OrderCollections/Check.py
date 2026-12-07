@@ -179,17 +179,7 @@ def complete_check(data: CompleteCheck, request: Request):
                 "מזהה סריקת בדיקה": scan.scan_id,
                 "מזהה פעולת בדיקה": data.check_id,
             })
-            print(
-            "PALLET CREATED:",
-            "record_id=", created.get("id"),
-            "check_id=", repr(
-                created.get("fields", {}).get("מזהה פעולת בדיקה")
-            ),
-            "scan_id=", repr(
-                created.get("fields", {}).get("מזהה סריקת בדיקה")
-            ),
-            flush=True
-)
+            
             
 
         
@@ -204,7 +194,7 @@ def complete_check(data: CompleteCheck, request: Request):
             saved = _pallets_for_check(data.check_id)
 
             saved_ids = {
-                r.get("fields", {}).get("מזהה סריקה")
+                r.get("fields", {}).get("מזהה סריקת בדיקה")
                 for r in saved
             }
 

@@ -16,27 +16,28 @@ export default function Login({ onLogin }) {
     setLoading(true);
 
     try {
-      
-const authResponse = await fetch("/api/auth/me", {
-  method: "GET",
-  credentials: "include",
-  cache: "no-store"
-});
-
-const authData = await authResponse.json();
-
-alert(
-  "AUTH URL: " + authResponse.url +
-  "\nAUTH STATUS: " + authResponse.status +
-  "\nUSER: " + (authData.user?.name || "לא מזוהה")
-);
-
-if (!authResponse.ok) {
-  throw new Error(
-    "ההתחברות הצליחה, אך לא ניתן לאמת את ה-Session"
+      const response = await fetch(
+    `${API_URL}/api/login`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        username: username.trim(),
+        password: password.trim(),
+      }),
+    }
   );
-}
+      const data = await response.json();
 
+      if (!response.ok) {
+        throw new Error(
+          data.detail ||
+          "לא ניתן להתחבר למערכת"
+        );
+      }
 
       localStorage.setItem(
         "portal_user",

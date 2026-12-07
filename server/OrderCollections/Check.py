@@ -127,7 +127,7 @@ def complete_check(data: CompleteCheck, request: Request):
     _config()
     _uuid(data.check_id, "מזהה בדיקה")
     for scan in data.location_scans:
-        _uuid(scan.scan_id, "מזהה סריקה")
+        _uuid(scan.scan_id, "מזהה סריקת בדיקה")
         if scan.scanned_at.tzinfo is None:
             raise HTTPException(400, "זמן סריקה חייב לכלול אזור זמן")
     scan_ids = [x.scan_id for x in data.location_scans]
@@ -146,7 +146,7 @@ def complete_check(data: CompleteCheck, request: Request):
             pf = pallet.get("fields", {})
             if data.order_id not in (pf.get("הזמנה") or []):
                 raise HTTPException(409, "מזהה הבדיקה כבר קשור להזמנה אחרת")
-            existing_ids.add(pf.get("מזהה סריקה"))
+            existing_ids.add(pf.get("מזהה סריקת בדיקה"))
         if not existing and current_status != "מלוקט":
             raise HTTPException(409, "ההזמנה אינה במצב מלוקט או שכבר נבדקה")
         if current_status != "מלוקט" and not set(scan_ids).issubset(existing_ids):
@@ -186,7 +186,7 @@ def complete_check(data: CompleteCheck, request: Request):
                 created.get("fields", {}).get("מזהה פעולת בדיקה")
             ),
             "scan_id=", repr(
-                created.get("fields", {}).get("מזהה סריקה")
+                created.get("fields", {}).get("מזהה סריקת בדיקה")
             ),
             flush=True
 )

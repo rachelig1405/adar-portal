@@ -1750,7 +1750,7 @@ function LoadingLocations({ orderNumber, onScanLocation, refreshKey = 0 }) {
       )}
       {summary?.remaining > 0 && !cameraOpen && !pendingScan && (
         <button type="button" disabled={busy} onClick={startCamera}
-          style={{width:"100%",padding:14,marginTop:12,fontWeight:700}}>
+          className="scan-loading__scan-button">
           {busy ? "רושם העמסה..." : "📷 סרוק QR מיקום להעמסת משטח"}
         </button>
       )}

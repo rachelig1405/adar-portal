@@ -24,7 +24,7 @@ from ImageExcelAPI import (
     end_priority,
 )
 from  OrderCollections.Check import router as pallet_check_router
-
+from OrderCollections.NewOrderfromSite import router as new_order_from_site
 env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path)
 from CreateStickesr import process_excel
@@ -108,6 +108,10 @@ app.include_router(
 )
 app.include_router(
     daily_area_scan_router
+)
+
+app.include_router(
+    new_order_from_site
 )
 app.include_router(nutstore_router)
 app.include_router(missing_report_router)

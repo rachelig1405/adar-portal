@@ -1394,16 +1394,16 @@ def print_job_error(
 
 @app.get("/api/auth/me")
 def auth_me(request: Request):
+    print(
+        "AUTH DEBUG:",
+        "cookie_exists=", "adar_session" in request.cookies,
+        "session_keys=", list(request.session.keys()),
+        flush=True
+    )
+
     original = current_user(request)
     active = active_worker(request)
-    print(
-    "AUTH DEBUG:",
-    "has_session_cookie=",
-    "adar_session" in request.cookies,
-    "session_keys=",
-    list(request.session.keys()),
-    flush=True
-)
+ 
 
     return {
         "authenticated": True,

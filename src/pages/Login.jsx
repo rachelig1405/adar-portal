@@ -45,17 +45,27 @@ export default function Login({ onLogin }) {
       );
      
 try {
-  const authResponse = await fetch(`${API_URL}/api/auth/me`, {
-    method: "GET",
-    credentials: "include"
-  });
+  
+const authResponse = await fetch("/api/auth/me", {
+  method: "GET",
+  credentials: "include",
+  cache: "no-store"
+});
 
-  const authData = await authResponse.json();
+const authData = await authResponse.json();
 
-  alert(
-    "AUTH STATUS: " + authResponse.status +
-    "\nUSER: " + (authData.user?.name || "לא מזוהה")
+alert(
+  "AUTH URL: " + authResponse.url +
+  "\nAUTH STATUS: " + authResponse.status +
+  "\nUSER: " + (authData.user?.name || "לא מזוהה")
+);
+
+if (!authResponse.ok) {
+  throw new Error(
+    "ההתחברות הצליחה, אך לא ניתן לאמת את ה-Session"
   );
+}
+
 
 } catch (error) {
   alert("AUTH CHECK ERROR: " + error.message);

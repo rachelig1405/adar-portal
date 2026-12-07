@@ -43,7 +43,8 @@ from Scans import (
     ScanRequest,
     create_loading_scan,
     get_loading_summary,
-    get_today_open_loading
+    get_today_open_loading,
+    get_order_pallet_locations,
 )
 from DailyAreaScan import (
     router as daily_area_scan_router
@@ -1111,6 +1112,16 @@ def clock_out(data: AttendanceRequest):
     result = update_attendance_clock_out(existing["id"])
 
     return {"success": True, "record": result}
+
+@app.get("/api/loading/order-locations/{order_number}")
+def loading_order_locations(
+    order_number: str,
+    request: Request
+):
+    active_worker(request)
+
+    return get_order_pallet_locations(order_number)
+
 #אנדפוינט לסריקה
 @app.post("/api/loading/scan")
 def ScanLoading(

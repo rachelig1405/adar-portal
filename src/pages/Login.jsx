@@ -45,6 +45,10 @@ export default function Login({ onLogin }) {
         "portal_user",
         JSON.stringify(data.user)
       );
+      
+    alert(
+      "LOGIN CHECK: " + authResponse.status
+    );
 
       onLogin(data.user);
     } catch (error) {

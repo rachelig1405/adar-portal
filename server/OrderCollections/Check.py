@@ -65,12 +65,30 @@ def _order(order_id: str):
     return record
 
 
+
 def _pallets_for_check(check_id: str):
-    # UUID already validated; safe in Airtable filter formula.
-    return get_all_airtable_records(
-        _PALLET_TABLE,
-        filter_formula=f'{{מזהה פעולת בדיקה}}="{check_id}"',
+
+    formula = f'{{מזהה פעולת בדיקה}}="{check_id}"'
+
+    print(
+        "PALLET SEARCH FORMULA:",
+        repr(formula),
+        flush=True
     )
+
+    records = get_all_airtable_records(
+        _PALLET_TABLE,
+        filter_formula=formula
+    )
+
+    print(
+        "PALLET SEARCH RESULT:",
+        len(records),
+        flush=True
+    )
+
+    return records
+
 
 
 def _create_pallet(fields: dict):
@@ -80,6 +98,7 @@ def _create_pallet(fields: dict):
     )
     if response.status_code not in (200, 201):
         raise HTTPException(502, f"שמירת משטח נכשלה: {response.text[:350]}")
+    
     return response.json()
 
 
@@ -151,7 +170,7 @@ def complete_check(data: CompleteCheck, request: Request):
         for scan in data.location_scans:
             if scan.scan_id in existing_ids:
                 continue
-            _create_pallet({
+            created =_create_pallet({
                 "הזמנה": [data.order_id],
                 "מיקום": [location_by_name[scan.location_code.strip()]],
                 "סטטוס": "במיקום",
@@ -160,6 +179,18 @@ def complete_check(data: CompleteCheck, request: Request):
                 "מזהה סריקת בדיקה": scan.scan_id,
                 "מזהה פעולת בדיקה": data.check_id,
             })
+            print(
+            "PALLET CREATED:",
+            "record_id=", created.get("id"),
+            "check_id=", repr(
+                created.get("fields", {}).get("מזהה פעולת בדיקה")
+            ),
+            "scan_id=", repr(
+                created.get("fields", {}).get("מזהה סריקה")
+            ),
+            flush=True
+)
+            
 
         
         # אימות שמירת המשטחים מול Airtable

@@ -45,10 +45,24 @@ export default function Login({ onLogin }) {
         "portal_user",
         JSON.stringify(data.user)
       );
-      
-    alert(
-      "LOGIN CHECK: " + authResponse.status
-    );
+     
+try {
+  const authResponse = await fetch(`${API_URL}/api/auth/me`, {
+    method: "GET",
+    credentials: "include"
+  });
+
+  const authData = await authResponse.json();
+
+  alert(
+    "AUTH STATUS: " + authResponse.status +
+    "\nUSER: " + (authData.user?.name || "לא מזוהה")
+  );
+
+} catch (error) {
+  alert("AUTH CHECK ERROR: " + error.message);
+}
+
 
       onLogin(data.user);
     } catch (error) {

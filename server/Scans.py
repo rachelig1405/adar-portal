@@ -935,10 +935,31 @@ def forecast_locations(request: Request):
                     loc_count["ללא מיקום תקין — לבדיקה"] += 1
                 else:
                     loc_count[names.get(location_ids[0]) or "מיקום לא מוכר — לבדיקה"] += 1
-        if loaded > expected:
-            exceptions.append(f"עודף {loaded - expected} משטחים")
-        if loaded + remaining != expected:
-            exceptions.append("מספר המשטחים ברשומות אינו תואם לצפי")
+        
+        # בדיקת מצב המשטחים של ההזמנה
+        pallet_records = pallet_map[order["id"]]
+        order_status = fields.get("סטטוס", "")
+
+        if expected > 0 and len(pallet_records) == 0:
+            if order_status == "מלוקט":
+                exceptions.append(
+                    "לא נבדק — אין משטחים רשומים במיקומים"
+                )
+            else:
+                exceptions.append(
+                    "אין משטחים רשומים להזמנה — נדרשת בדיקה"
+                )
+
+        elif loaded > expected:
+            exceptions.append(
+                f"עודף {loaded - expected} משטחים"
+            )
+
+        elif loaded + remaining != expected:
+            exceptions.append(
+                "כמות המשטחים הרשומים אינה תואמת לצפי"
+            )
+
 
         output.append({
             "order_id": order["id"],

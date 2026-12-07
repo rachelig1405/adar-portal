@@ -45,6 +45,7 @@ from Scans import (
     get_loading_summary,
     get_today_open_loading,
     get_order_pallet_locations,
+    router as forecast_locations_router
 )
 from DailyAreaScan import (
     router as daily_area_scan_router
@@ -116,6 +117,8 @@ app.include_router(
 app.include_router(tasks_router)
 app.include_router(image_excel_router)
 app.include_router(pallet_check_router)
+
+app.include_router(forecast_locations_router)
 # הפעלת מנהל התור בעת עליית השרת
 @app.on_event("startup")
 def startup_image_excel():

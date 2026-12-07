@@ -876,3 +876,92 @@ def get_loading_summary():
             "summary": {"expected": total_expected, "loaded": total_loaded,
                         "remaining": total_remaining},
             "orders": order_list}
+import os
+from collections import Counter, defaultdict
+
+from fastapi import APIRouter, Request, HTTPException
+from Auth import active_worker
+from DB import get_all_airtable_records
+
+router = APIRouter(prefix="/api/loading", tags=["Loading forecast preview"])
+
+
+def _env(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise HTTPException(500, f"חסרה הגדרת שרת: {name}")
+    return value
+
+
+@router.get("/forecast-locations")
+def forecast_locations(request: Request):
+    active_worker(request)
+
+    orders = get_all_airtable_records(
+        _env("AIRTABLE_ORDERS_TABLE"),
+        filter_formula="{בצפי}=1",
+    )
+    pallets = get_all_airtable_records(_env("AIRTABLE_ORDER_PALLETS_TABLE"))
+    locations = get_all_airtable_records(_env("AIRTABLE_LOCATIONS_TABLE"))
+
+    names = {
+        r["id"]: str(r.get("fields", {}).get("מיקום", "")).strip()
+        for r in locations
+    }
+    order_ids = {r["id"] for r in orders}
+    pallet_map = defaultdict(list)
+    for pallet in pallets:
+        for oid in pallet.get("fields", {}).get("הזמנה", []) or []:
+            if oid in order_ids:
+                pallet_map[oid].append(pallet)
+
+    output = []
+    for order in orders:
+        fields = order.get("fields", {})
+        expected = int(fields.get("כמות משטחים") or 0)
+        loaded = 0
+        remaining = 0
+        loc_count = Counter()
+        exceptions = []
+        for pallet in pallet_map[order["id"]]:
+            pf = pallet.get("fields", {})
+            status = pf.get("סטטוס")
+            if status == "הועמס":
+                loaded += 1
+            elif status == "במיקום":
+                remaining += 1
+                location_ids = pf.get("מיקום") or []
+                if len(location_ids) != 1:
+                    loc_count["ללא מיקום תקין — לבדיקה"] += 1
+                else:
+                    loc_count[names.get(location_ids[0]) or "מיקום לא מוכר — לבדיקה"] += 1
+        if loaded > expected:
+            exceptions.append(f"עודף {loaded - expected} משטחים")
+        if loaded + remaining != expected:
+            exceptions.append("מספר המשטחים ברשומות אינו תואם לצפי")
+
+        output.append({
+            "order_id": order["id"],
+            "order_number": fields.get("מספר הזמנה", ""),
+            "customer": fields.get("שם לקוח", "") or "",
+            "expected": expected,
+            "loaded": loaded,
+            "remaining": remaining,
+            "locations": [
+                {"location": name, "remaining": count}
+                for name, count in sorted(loc_count.items())
+            ],
+            "has_exception": bool(exceptions),
+            "exceptions": exceptions,
+        })
+    output.sort(key=lambda x: str(x["order_number"]))
+    return {
+        "success": True,
+        "orders": output,
+        "summary": {
+            "orders": len(output),
+            "expected": sum(row["expected"] for row in output),
+            "loaded": sum(row["loaded"] for row in output),
+            "remaining": sum(row["remaining"] for row in output),
+        },
+    }

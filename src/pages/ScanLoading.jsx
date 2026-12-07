@@ -1750,7 +1750,7 @@ function LoadingLocations({ orderNumber, onScanLocation, refreshKey = 0 }) {
       )}
       {summary?.remaining > 0 && !cameraOpen && !pendingScan && (
         <button type="button" disabled={busy} onClick={startCamera}
-          className="scan-loading__scan-button">
+          style={{width:"100%",padding:14,marginTop:12,fontWeight:700}}>
           {busy ? "רושם העמסה..." : "📷 סרוק QR מיקום להעמסת משטח"}
         </button>
       )}
@@ -1861,10 +1861,17 @@ const remainingOrdersCount = orders.reduce(
 );
 
 
+  const previewTotalLoaded = finishPreviewOrders.reduce(
+    (total, order) => total + Number(order.loaded || 0), 0
+  );
+  const previewTotalRemaining = finishPreviewOrders.reduce(
+    (total, order) => total + Number(order.remaining || 0), 0
+  );
+
 // האם קיימת לפחות חריגה אחת בהעמסה
 const hasLoadingExceptions =
   finishPreviewOrders.some(
-    (order) => order.has_exception
+    (order) => order.has_exception || Number(order.loaded || 0) !== Number(order.expected || 0)
   );
 
 
@@ -2053,7 +2060,7 @@ async function confirmStartLoading() {
 
   try {
     // מביאים מצב עדכני ממש עכשיו
-    const current = await loadSummary();
+    const current = await getForecastPreview();
 
     if (!current?.success) {
       setMessage(
@@ -2198,45 +2205,36 @@ async function confirmStartLoading() {
     setFinishing(false);
   }
 }
- async function openFinishPreview() {
-  if (finishPreviewLoading) {
-    return;
-  }
-
-  setFinishPreviewLoading(true);
-
-  try {
-    const response = await fetch(
-      `${API_URL}/api/loading/finish-preview`
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        data.detail ||
-        "שגיאה בטעינת סיכום ההעמסה"
-      );
+  // Full forecast including pallet locations, using the new Airtable pallet table.
+  async function getForecastPreview() {
+    const response = await fetch(`${API_URL}/api/loading/forecast-locations`, {
+      credentials: "include",
+      cache: "no-store",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      throw new Error(typeof data.detail === "string"
+        ? data.detail
+        : "לא ניתן לטעון הזמנות בצפי ומיקומי משטחים");
     }
-
-    setFinishPreviewOrders(
-      data.orders || []
-    );
-
-    setFinishPreviewOpen(true);
-
-  } catch (error) {
-    console.error(error);
-
-    setMessage(
-      error.message ||
-      "לא ניתן לקבל את סיכום ההעמסה"
-    );
-
-  } finally {
-    setFinishPreviewLoading(false);
+    return data;
   }
-}
+
+  async function openFinishPreview() {
+    if (finishPreviewLoading) return;
+    setFinishPreviewLoading(true);
+    setMessage("");
+    try {
+      const data = await getForecastPreview();
+      setFinishPreviewOrders(data.orders || []);
+      setFinishPreviewOpen(true);
+    } catch (error) {
+      console.error("Forecast preview error:", error);
+      setMessage(error.message || "שגיאה בטעינת סיכום העמסה");
+    } finally {
+      setFinishPreviewLoading(false);
+    }
+  }
   // =====================================================
   // פתיחת מצלמה לסריקה אחת בלבד
   // =====================================================
@@ -3081,8 +3079,7 @@ async function startCamera() {
         className="scan-loading__finish-button"
         onClick={openFinishPreview}
         disabled={
-            finishing ||
-            loadingFinished
+            finishing || finishPreviewLoading || loadingFinished
         }
         >
         {finishing
@@ -3102,7 +3099,7 @@ async function startCamera() {
           <h2>סיכום העמסה</h2>
 
           <p>
-            כל ההזמנות שנסרקו בהעמסה
+            כל ההזמנות שבצפי ופירוט המיקומים של המשטחים שנותרו
           </p>
         </div>
 
@@ -3117,100 +3114,71 @@ async function startCamera() {
 
       </div>
       <div className="loading-finish-overview">
-
-  <div className="loading-finish-card">
-    <span className="loading-finish-card-label">
-      משטחים שהועמסו
-    </span>
-
-    <strong className="loading-finish-card-value">
-      {summary.loaded}
-    </strong>
-  </div>
-
-
-  <div className="loading-finish-card">
-    <span className="loading-finish-card-label">
-      נשאר להעמיס
-    </span>
-
-    <strong className="loading-finish-card-value">
-      {remainingOrdersCount}
-    </strong>
-  </div>
-
-
-  <div
-    className={`loading-finish-status ${loadingStatusClass}`}
-  >
-    {loadingStatusText}
-  </div>
-
-</div>
-
-
-      <div className="finish-preview-table">
-
-        <div className="finish-preview-row finish-preview-title-row">
-          <div>הזמנה</div>
-          <div>בצפי</div>
-          <div>הועמסו</div>
-          <div>חריגות</div>
+        <div className="loading-finish-card">
+          <span className="loading-finish-card-label">הזמנות בצפי</span>
+          <strong className="loading-finish-card-value">{finishPreviewOrders.length}</strong>
         </div>
-
-
-        {finishPreviewOrders.map(
-          (order) => (
-
-            <div
-              key={order.order_id}
-              className={
-                `finish-preview-row ${
-                  order.has_exception
-                    ? "finish-preview-row--error"
-                    : "finish-preview-row--ok"
-                }`
-              }
-            >
-
-              <div>
-                <strong>
-                  {order.order_number}
-                </strong>
-
-                {order.customer && (
-                  <small>
-                    {Array.isArray(
-                      order.customer
-                    )
-                      ? order.customer.join(", ")
-                      : order.customer}
-                  </small>
-                )}
-              </div>
-
-              <div>
-                {order.expected}
-              </div>
-
-              <div>
-                {order.loaded}
-              </div>
-
-              <div>
-                {order.has_exception
-                  ? order.exceptions.join(
-                      " | "
-                    )
-                  : "תקין"}
-              </div>
-
-            </div>
-          )
-        )}
-
+        <div className="loading-finish-card">
+          <span className="loading-finish-card-label">משטחים שהועמסו</span>
+          <strong className="loading-finish-card-value">{previewTotalLoaded}</strong>
+        </div>
+        <div className="loading-finish-card">
+          <span className="loading-finish-card-label">נותר להעמיס</span>
+          <strong className="loading-finish-card-value">{previewTotalRemaining}</strong>
+        </div>
       </div>
 
+      <div style={{maxHeight:"55vh",overflowY:"auto",padding:"10px 16px",direction:"rtl"}}>
+        {finishPreviewOrders.length === 0 ? (
+          <div style={{padding:20,textAlign:"center"}}>אין הזמנות בצפי</div>
+        ) : finishPreviewOrders.map((order) => {
+          const expected = Number(order.expected || 0);
+          const loaded = Number(order.loaded || 0);
+          const remaining = Number(order.remaining || 0);
+          const gap = expected - loaded;
+          const isComplete = expected > 0 && gap === 0 && remaining === 0;
+          return (
+            <div key={order.order_id} style={{
+              border:"1px solid #d5dce7", borderRadius:12, padding:14,
+              background:isComplete ? "#f0fdf4" : "#ffffff", marginBottom:12
+            }}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+                <div>
+                  <strong style={{fontSize:20}}>הזמנה {order.order_number}</strong>
+                  <div style={{color:"#64748b",fontSize:14}}>{Array.isArray(order.customer) ? order.customer.join(", ") : (order.customer || "")}</div>
+                </div>
+                <strong style={{color:isComplete ? "#15803d" : "#b45309"}}>
+                  {isComplete ? "✓ הושלמה" : gap > 0 ? `נותרו ${gap} משטחים` : gap < 0 ? `עודף ${Math.abs(gap)} משטחים` : "דורש בדיקה"}
+                </strong>
+              </div>
+              <div style={{display:"flex",gap:18,flexWrap:"wrap",marginTop:10,fontSize:15}}>
+                <span>בצפי: <strong>{expected}</strong></span>
+                <span>הועמסו: <strong>{loaded}</strong></span>
+                <span>במיקומים: <strong>{remaining}</strong></span>
+              </div>
+              {remaining > 0 && (
+                <div style={{marginTop:12,paddingTop:10,borderTop:"1px solid #e2e8f0"}}>
+                  <strong style={{display:"block",marginBottom:7}}>מיקומי משטחים שנותרו:</strong>
+                  {(order.locations || []).map((loc, index) => (
+                    <div key={`${loc.location}-${index}`} style={{
+                      display:"flex",justifyContent:"space-between",gap:12,
+                      padding:"7px 10px",background:index%2===0 ? "#f1f5f9" : "#fff",borderRadius:6
+                    }}>
+                      <span>📍 {loc.location}</span>
+                      <strong>{loc.remaining} משטחים</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(order.exceptions || []).length > 0 && (
+                <div style={{marginTop:8,color:"#b91c1c"}}>
+                  {order.exceptions.join(" | ")}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       <div className="finish-preview-actions">
 
@@ -3246,3 +3214,4 @@ async function startCamera() {
     </div>
   );
 }
+

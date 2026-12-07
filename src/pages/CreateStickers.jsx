@@ -220,6 +220,7 @@ export default function CreateProductPdfs() {
             cursor: loading ? "not-allowed" : "pointer",
           }}
         >
+          
           {loading
             ? "יוצר תיקי מוצר..."
             : "התחל יצירת קבצים"}

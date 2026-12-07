@@ -54,11 +54,7 @@ const authResponse = await fetch("/api/auth/me", {
 
 const authData = await authResponse.json();
 
-alert(
-  "AUTH URL: " + authResponse.url +
-  "\nAUTH STATUS: " + authResponse.status +
-  "\nUSER: " + (authData.user?.name || "לא מזוהה")
-);
+
 
 if (!authResponse.ok) {
   throw new Error(

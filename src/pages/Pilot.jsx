@@ -621,10 +621,7 @@ try {
 
       const data = await response.json();
 
-      alert(
-        "AUTH STATUS: " + response.status +
-        "\nUSER: " + (data.user?.name || "לא מזוהה")
-      );
+     
 
     } catch (error) {
       alert("AUTH ERROR: " + error.message);

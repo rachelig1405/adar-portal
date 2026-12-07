@@ -11,7 +11,7 @@ import os
 import threading
 from datetime import datetime, timezone
 from uuid import UUID
-
+import time
 import requests
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -161,11 +161,49 @@ def complete_check(data: CompleteCheck, request: Request):
                 "מזהה פעולת בדיקה": data.check_id,
             })
 
-        # Do not change the order status until all pallet rows are present.
-        saved = _pallets_for_check(data.check_id)
-        saved_ids = {r.get("fields", {}).get("מזהה סריקה") for r in saved}
-        if not set(scan_ids).issubset(saved_ids):
-            raise HTTPException(503, "חלק מהמשטחים עדיין לא אומתו. יש לנסות שמירה מחדש.")
+        
+        # אימות שמירת המשטחים מול Airtable
+        # נותנים למערכת זמן קצר להחזיר את הרשומות החדשות
+
+        saved_ids = set()
+        expected_ids = set(scan_ids)
+
+        for attempt in range(8):
+
+            saved = _pallets_for_check(data.check_id)
+
+            saved_ids = {
+                r.get("fields", {}).get("מזהה סריקה")
+                for r in saved
+            }
+
+            missing_ids = expected_ids - saved_ids
+
+            print(
+                f"PALLET VERIFY | "
+                f"attempt={attempt + 1}/8 | "
+                f"expected={len(expected_ids)} | "
+                f"found={len(expected_ids & saved_ids)} | "
+                f"missing={len(missing_ids)}",
+                flush=True
+            )
+
+            if not missing_ids:
+                break
+
+            if attempt < 7:
+                time.sleep(0.5)
+
+        if missing_ids:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"חלק מהמשטחים עדיין לא אומתו. "
+                    f"חסרים באימות {len(missing_ids)} "
+                    f"מתוך {len(expected_ids)} משטחים."
+                )
+            )
+
         if expected != scanned:
             _patch_order(data.order_id, {"כמות משטחים": scanned})
 

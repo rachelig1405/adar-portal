@@ -1,9 +1,7 @@
 import { useState } from "react";
 import Logo from "../components/Logo";
 
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  "https://adar-portal-85ch.onrender.com";
+const API_URL = "";
 
 export default function Login({ onLogin }) {
   const [username, setUsername] = useState("");
@@ -18,28 +16,27 @@ export default function Login({ onLogin }) {
     setLoading(true);
 
     try {
-      const response = await fetch(
-    `${API_URL}/api/login`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        username: username.trim(),
-        password: password.trim(),
-      }),
-    }
-  );
-      const data = await response.json();
+      
+const authResponse = await fetch("/api/auth/me", {
+  method: "GET",
+  credentials: "include",
+  cache: "no-store"
+});
 
-      if (!response.ok) {
-        throw new Error(
-          data.detail ||
-          "לא ניתן להתחבר למערכת"
-        );
-      }
+const authData = await authResponse.json();
+
+alert(
+  "AUTH URL: " + authResponse.url +
+  "\nAUTH STATUS: " + authResponse.status +
+  "\nUSER: " + (authData.user?.name || "לא מזוהה")
+);
+
+if (!authResponse.ok) {
+  throw new Error(
+    "ההתחברות הצליחה, אך לא ניתן לאמת את ה-Session"
+  );
+}
+
 
       localStorage.setItem(
         "portal_user",

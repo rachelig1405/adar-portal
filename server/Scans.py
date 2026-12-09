@@ -787,11 +787,46 @@ def create_loading_scan(scan: ScanRequest):
              and location_id in (r.get("fields", {}).get("מיקום") or [])),
             key=lambda r: (r.get("createdTime", ""), r["id"]),
         )
+        
         if not candidates:
-            counts = _counts(order_id, records, loc_names)
-            return {"success": False, "code": "NO_PALLET_AT_LOCATION",
-                    "message": f"אין משטחים זמינים של הזמנה זו ב{location_name}",
-                    "expected": expected, **counts}
+            counts = _counts(
+                order_id,
+                records,
+                loc_names
+            )
+
+            available_locations = counts["locations"]
+
+            if counts["remaining"] == 0:
+                message = (
+                    "לא נותרו משטחים זמינים "
+                    "להעמסה עבור הזמנה זו"
+                )
+            else:
+                location_text = ", ".join(
+                    f'{loc["location"]}: '
+                    f'{loc["remaining"]} משטחים'
+                    for loc in available_locations
+                )
+
+                message = (
+                    f"אין משטחים של הזמנה "
+                    f"{scan.order_number} "
+                    f"במיקום {location_name}. "
+                    f"המיקומים הנכונים: "
+                    f"{location_text}"
+                )
+
+            return {
+                "success": False,
+                "code": "NO_PALLET_AT_LOCATION",
+                "message": message,
+                "order_number": scan.order_number,
+                "scanned_location": location_name,
+                "expected": expected,
+                **counts
+            }
+
 
         pallet = candidates[0]
         is_exception = is_not_in_forecast or is_not_in_line

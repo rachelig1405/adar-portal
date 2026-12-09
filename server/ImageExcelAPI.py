@@ -20,7 +20,7 @@ JOBS = ROOT / 'jobs'
 JOBS.mkdir(parents=True, exist_ok=True)
 PAUSE_FILE = ROOT / 'priority.pause'
 ALLOWED = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff'}
-MAX_IMAGES = 5000
+MAX_IMAGES = 10000
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_TOTAL_BYTES = 5 * 1024 * 1024 * 1024  # capacity check remains mandatory
 MIN_DISK_FREE = 1024 * 1024 * 1024

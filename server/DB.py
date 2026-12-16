@@ -516,7 +516,7 @@ def get_orders_filter_by_status(    status: str |None=None,action: int|None=None
         )
 
         same_customer_date = (
-             "יש הזמנה נוספת לאותו לקוח באותו תאריך אספקה נא לאחד משטחים" 
+             "יש הזמנה נוספת לאותו לקוח באותו תאריך אספקה נא לבדוק עם המשרד האם לאחד את המשטחים" 
             if same_customer_date_count > 1
             else ""
         )

@@ -2,6 +2,7 @@ import os
 import requests
 from fastapi import FastAPI, HTTPException
 from datetime import datetime, date, timedelta, timezone
+from itertools import groupby
 
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -412,14 +413,43 @@ def get_orders_filter_by_status(    status: str |None=None,action: int|None=None
                 )
             else:
                 records = get_all_airtable_records(
-                AIRTABLE_ORDERS_TABLE,
-                filter_formula= 
-                f'{{סטטוס}}="{status}"',
-                  
-                sort= [ ("עדיפות", "desc"),("תאריך אספקה", "asc"),("עדיפות קו הפצה", "asc"),("שורות ליקוט", "desc"),("לקוח","asc"), 
-                    ],)
-    
-                    
+                    AIRTABLE_ORDERS_TABLE,
+                    filter_formula=f'{{סטטוס}}="{status}"',
+                    sort=[
+                        ("עדיפות", "desc"),
+                        ("תאריך אספקה", "asc"),
+                        ("עדיפות קו הפצה", "asc"),
+                        ("שורות ליקוט", "desc"),
+                        ("לקוח", "asc"),
+                    ],
+                )
+
+                approval_order = {
+                    "כן": 0,
+                    "": 1,
+                    "לא": 2,
+                }
+
+                def group_key(record):
+                    fields = record.get("fields", {})
+                    return (
+                        fields.get("עדיפות"),
+                        fields.get("תאריך אספקה"),
+                        fields.get("עדיפות קו הפצה"),
+                    )
+
+                records = [
+                    record
+                    for _, group in groupby(records, key=group_key)
+                    for record in sorted(
+                        group,
+                        key=lambda r: approval_order.get(
+                            r.get("fields", {}).get("אישור אספקה") or "",
+                            1
+                        )
+                    )
+                ]
+                                
 
      
         # בטבלת גיבוב ספירת הזמנות של אותו לקוח באותו תאריך אספקה

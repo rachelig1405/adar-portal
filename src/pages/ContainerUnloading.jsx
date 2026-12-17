@@ -565,7 +565,7 @@ async function finishUnloading(event) {
             <form onSubmit={uploadPhoto} className="order-form">
               <div className="picker-section"><label>מכולה לתיעוד</label>
                 <select required value={photoContainer} onChange={e => setPhotoContainer(e.target.value)}>
-                  <option value="">בחרי מכולה</option>
+                  <option value="">בחר מכולה</option>
                   {options.photo_containers.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
                 </select>
               </div>

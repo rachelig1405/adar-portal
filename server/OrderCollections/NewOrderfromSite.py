@@ -92,10 +92,10 @@ def new_order_from_site(
     order_number = data.order_number.strip()
     customer_number = data.customer_num.strip()
 
-    if not order_number or not customer_number:
+    if not order_number or not customer_number and not delivery_date:
         raise HTTPException(
             400,
-            "מספר הזמנה ומספר לקוח הם שדות חובה"
+            "מספר הזמנה ומספר לקוח ותאריך אספקה הם שדות חובה "
         )
 
     # =========================================

@@ -17,19 +17,50 @@ AIRTABLE_ORDERS_TABLE = os.getenv(
 AIRTABLE_PRINT_QUEUE_TABLE = os.getenv(
     "AIRTABLE_PRINT_QUEUE_TABLE"
 )
+
 def find_next_order():
     records = get_all_airtable_records(
-                AIRTABLE_ORDERS_TABLE,
-                filter_formula= 
-                f'{{סטטוס}}="לפני יצור"',
-                  
-                sort= [ ("עדיפות", "desc"),("תאריך אספקה", "asc"),("עדיפות קו הפצה", "asc"),("שורות ליקוט", "desc"),("לקוח","asc"), 
-                    ],)
-    zpl=create_order_label_zpl(records[0])
-    create_print_job(
-    order_id=records[0].get("id"),
-    zpl=zpl
-)
+        AIRTABLE_ORDERS_TABLE,
+        filter_formula='{סטטוס}="לפני יצור"',
+        sort=[
+            ("עדיפות", "desc"),
+            ("תאריך אספקה", "asc"),
+            ("עדיפות קו הפצה", "asc"),
+            ("שורות ליקוט", "desc"),
+            ("לקוח", "asc"),
+        ],
+    )
+
+    if not records:
+        print(
+            "NEXT ORDER: אין הזמנות שממתינות לליקוט",
+            flush=True
+        )
+        return None
+
+    next_order = records[0]
+    order_id = next_order["id"]
+
+    print(
+        "NEXT ORDER:",
+        order_id,
+        flush=True
+    )
+
+    zpl = create_order_label_zpl(next_order)
+
+    if not zpl or not zpl.strip():
+        print(
+            "NEXT ORDER PRINT: ZPL ריק",
+            "order_id=", order_id,
+            flush=True
+        )
+        return None
+
+    return create_print_job(
+        order_id=order_id,
+        zpl=zpl
+    )
 
 def create_print_job(
     order_id: str,

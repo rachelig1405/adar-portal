@@ -255,7 +255,7 @@ def end_picking(data: PickingEnd):
         invoice=data.invoice,
          break_minutes=data.break_minutes
     )
-    find_next_order()
+    #find_next_order()
 
 
     return {

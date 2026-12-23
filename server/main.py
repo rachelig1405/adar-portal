@@ -82,7 +82,7 @@ from DB import get_orders_filter_by_status,update_order_workflow,upload_file_to_
 from WorkdayAssignment import workday_assignment
 from fastapi.responses import PlainTextResponse
 from OrdersStickers import create_today_orders_zpl,create_order_label_zpl
-from oz_sticker_api import oz_upload_router
+
 from PrintQueue import (
     get_next_print_job,
     delete_print_job,
@@ -119,13 +119,6 @@ app.include_router(nutstore_router)
 app.include_router(missing_report_router)
 app.include_router(
     build_container_unloading_router()
-)
-app.include_router(
-    oz_upload_router(
-        storage=PERSISTENT_STORAGE,
-        create_job=create_pdf_job,
-        run_job=run_create_pdfs_new_job,
-    )
 )
 app.include_router(tasks_router)
 app.include_router(image_excel_router)

@@ -1,117 +1,184 @@
+"""OZ stickers. The upload route obtains approval before invoking process_excel."""
 
-
+import asyncio
 import base64
 import platform
 import re
 import shutil
 import subprocess
+import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 from jinja2 import Template
 from openpyxl import load_workbook
 from playwright.async_api import async_playwright
 
-
-# =========================
-# שמות עמודות באקסל
-# =========================
-COL_SKU = "CUSTOMER ITEM NO"          # מק"ט / קוד פנימי
-
-COL_PCS = "OUTER"                  # PCS
-
-COL_BARCODE = "BARCODE"            # ברקוד EAN13 - 12/13 ספרות
-COL_PHOTO = "PHOTO" 
-COL_NAME="NAME"
-               # נתיב תמונת מוצר במחשב
-
-LOGO_PATH = Path(__file__).parent/ "ozveadar.jpeg"
-
-# העמודות שחייב להיות בהן ערך בכל שורת מוצר
-REQUIRED_VALUE_COLUMNS = {
-    COL_SKU: "מק״ט",
-   
-    COL_BARCODE: "ברקוד",
-   
-   
-}
-# =========================================================
-# מידות הברקוד בשלושת סוגי ה-PDF
-# קובעים רק רוחב. הגובה מחושב אוטומטית בלי עיוות.
-# =========================================================
+COL_SKU = "CUSTOMER ITEM NO"
+COL_PCS = "OUTER"
+COL_BARCODE = "BARCODE"
+COL_PHOTO = "PHOTO"
+COL_NAME = "NAME"
+LOGO_PATH = Path(__file__).parent / "ozveadar.jpeg"
 
 BARCODE_WIDTH_MR_MM = 55.0
 BARCODE_WIDTH_HTS_MM = 25.0
 BARCODE_WIDTH_ST_MM = 28.0
 
-# =========================================================
-# שלוש תיקיות קבועות שבהן מחפשים תיקייה ישנה בשם המק"ט.
-# החליפי את הנתיבים כאן בנתיבים האמיתיים אצלך.
-# החיפוש מתבצע לפי הסדר: 1, אחר כך 2, אחר כך 3.
-# =========================================================
-OLD_PRODUCTS_ROOT_1 = Path(r"E:\Adar Shmuel 26 ltd Dropbox\tetroashvili shmuel\A תיק מוצר לכל המוצרים\0מוצרים ללא הזמנה")
+
+OLD_PRODUCTS_ROOT_1 = Path(
+    r"E:\Adar Shmuel 26 ltd Dropbox\tetroashvili shmuel\A תיק מוצר לכל המוצרים\0מוצרים ללא הזמנה"
+)
 OLD_PRODUCTS_ROOT_2 = Path(r"E:\OLD_PRODUCTS_2")
-OLD_PRODUCTS_ROOT_3 = Path(r"E:\Adar Shmuel 26 ltd Dropbox\tetroashvili shmuel\A תיק מוצר לכל המוצרים\0מקטים שנבדקו")
+OLD_PRODUCTS_ROOT_3 = Path(
+    r"E:\Adar Shmuel 26 ltd Dropbox\tetroashvili shmuel\A תיק מוצר לכל המוצרים\0מקטים שנבדקו"
+)
 
 OLD_PRODUCTS_ROOTS = [
     OLD_PRODUCTS_ROOT_1,
     OLD_PRODUCTS_ROOT_2,
     OLD_PRODUCTS_ROOT_3,
 ]
+
+
 def get_zint_executable() -> str:
     if platform.system() == "Windows":
-        return str(
-            Path(__file__).parent
-            / "zint-2.16.0"
-            / "zint.exe"
-        )
+        return str(Path(__file__).parent / "zint-2.16.0" / "zint.exe")
 
     return "zint"
+
+
+def val(row, col, default=""):
+    value = row.get(col)
+    if value is None or pd.isna(value):
+        return default
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()
+
+
+def clean_digits(value: str) -> str:
+    return re.sub(r"[^0-9]", "", str(value or ""))
+
+
+def safe_name(value: str) -> str:
+    value = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(value).strip()).rstrip(". ")
+    return value or "item"
+
+
 def validate_product_row(row, excel_row_number: int) -> list[str]:
-    """
-    בודקת שורת מוצר אחת ומחזירה רשימת שגיאות.
-    אם הרשימה ריקה, השורה תקינה.
-    """
-
+    """A missing barcode can be approved. A malformed nonempty value cannot."""
     errors = []
-
     sku = val(row, COL_SKU)
-    row_identifier = sku if sku else f"שורת Excel מספר {excel_row_number}"
-
-    # בדיקת ערכים חסרים
-    for column_name, display_name in REQUIRED_VALUE_COLUMNS.items():
-        value = val(row, column_name)
-
-        if not value:
-            errors.append(
-                f"מק״ט {row_identifier}: חסר ערך בעמודה '{display_name}'"
+    if not sku:
+        errors.append(f"שורה {excel_row_number} באקסל ללא מק״ט")
+    identity = f"מק״ט {sku}" if sku else f"שורה {excel_row_number}"
+    barcode = val(row, COL_BARCODE)
+    if barcode:
+        compact = barcode.replace(" ", "").replace("-", "")
+        if not re.fullmatch(r"[0-9]+", compact):
+            errors.append(f"{identity} – הברקוד מכיל תווים שאינם ספרות ({barcode})")
+        elif len(compact) not in (12, 13):
+            errors.append(f"{identity} – הברקוד חייב להכיל 12 או 13 ספרות ({compact})")
+        else:
+            # Full 12/13-digit symbols include the check digit. Reject a typo
+            # here instead of letting Zint abort the ZIP for every other SKU.
+            total = sum(
+                int(d) * (3 if i % 2 else 1) for i, d in enumerate(reversed(compact))
             )
-
-    # בדיקת הברקוד
-    barcode_original = val(row, COL_BARCODE)
-    barcode_digits = clean_digits(barcode_original)
-
-    if not barcode_original:
-        # כבר תועדה שגיאת "חסר ברקוד"
-        pass
-
-    elif not barcode_original.replace(" ", "").replace("-", "").isdigit():
-        errors.append(
-            f"מק״ט {row_identifier}: הברקוד מכיל תווים שאינם ספרות "
-            f"(הערך שהתקבל: {barcode_original})"
-        )
-
-    elif len(barcode_digits) not in (12, 13):
-        errors.append(
-        f"מק״ט {row_identifier}: הברקוד חייב להכיל 12 או 13 ספרות "
-        f"(התקבלו {len(barcode_digits)} ספרות: {barcode_digits})"
-    )
-
+            if total % 10:
+                errors.append(f"{identity} – ספרת הביקורת של הברקוד שגויה ({compact})")
     return errors
-def write_validation_report(
-    output_root: Path,
+
+
+@dataclass
+class CheckedProducts:
+    df: pd.DataFrame
+    indexes: list[int]
     errors: list[str]
-) -> Path:
+    warning: str
+    invalid_rows: int
+
+
+def _missing_message(field: str, skus: list[str]) -> str:
+    # Show only a few examples so a large file still fits on mobile.
+    example = ", ".join(f"\u2066{sku[:45]}\u2069" for sku in skus[:5])
+    verb = "חסר" if field == "ברקוד" else "חסרה"
+    if len(skus) == 1:
+        return f"למק״ט {example} {verb} {field}."
+    suffix = " ועוד" if len(skus) > 5 else ""
+    return f"ב־{len(skus)} שורות {verb} {field}. מק״טים לדוגמה – {example}{suffix}."
+
+
+def inspect_excel(excel_path: Path) -> CheckedProducts:
+    """Same first sheet and validation rules for the preview and the PDF job."""
+    try:
+        df = pd.read_excel(excel_path, sheet_name=0, dtype=str, keep_default_na=False)
+    except ImportError as exc:
+        raise RuntimeError("חסרה בשרת ספרייה לקריאת קובצי Excel.") from exc
+    except Exception as exc:
+        raise ValueError(
+            "לא ניתן לקרוא את קובץ ה־Excel. יש לבדוק שהוא תקין ואינו מוגן בסיסמה."
+        ) from exc
+
+    df.columns = [
+        " ".join(str(c).replace("\ufeff", "").split()).upper() for c in df.columns
+    ]
+    if any(
+        list(df.columns).count(c) > 1 for c in (COL_SKU, COL_NAME, COL_PCS, COL_BARCODE)
+    ):
+        raise ValueError("יש כותרות עמודות כפולות באקסל. יש להשאיר עמודה אחת מכל סוג.")
+    missing = [col for col in (COL_SKU, COL_NAME) if col not in df.columns]
+    if missing:
+        raise ValueError("בקובץ חסרות עמודות חובה – " + ", ".join(missing))
+
+    optional = {COL_BARCODE: "ברקוד", COL_PCS: "כמות"}
+    absent = [col for col in optional if col not in df.columns]
+    blanks = {col: [] for col in optional if col not in absent}
+    indexes, errors = [], []
+    invalid_rows = 0
+    for index, row in df.iterrows():
+        if not any(pd.notna(item) and str(item).strip() for item in row):
+            continue
+        row_errors = validate_product_row(row, index + 2)
+        if row_errors:
+            invalid_rows += 1
+            errors.extend(row_errors)
+            continue
+        indexes.append(index)
+        for col, skus in blanks.items():
+            if not val(row, col):
+                skus.append(val(row, COL_SKU))
+
+    if not indexes:
+        raise ValueError("\n".join(["לא נמצאו שורות מוצר תקינות בקובץ.", *errors[:5]]))
+
+    lines = []
+    if len(absent) == 2:
+        lines.append("חסרות בקובץ העמודות ברקוד וכמות (BARCODE ו־OUTER).")
+    elif absent:
+        col = absent[0]
+        lines.append(f"חסרה בקובץ עמודת {optional[col]} ({col}).")
+    for col, skus in blanks.items():
+        if skus:
+            lines.append(_missing_message(optional[col], skus))
+    if lines:
+        if errors:
+            lines.append(
+                "שורות עם מק״ט חסר או ברקוד שגוי יופיעו בדוח השגיאות ולא יודפסו."
+            )
+        if len(absent) == 2:
+            lines.append("האם להמשיך ביצירת מדבקות מותאמות ללא ברקוד וללא כמות?")
+        else:
+            lines.append(
+                "האם להמשיך ביצירת המדבקות? בכל מדבקה יודפסו רק הנתונים הקיימים."
+            )
+    return CheckedProducts(df, indexes, errors, "\n\n".join(lines), invalid_rows)
+
+
+def write_validation_report(output_root: Path, errors: list[str]) -> Path:
     """
     יוצרת קובץ טקסט עם כל השגיאות.
     UTF-8-SIG מאפשר פתיחה תקינה בעברית גם בפנקס הרשימות של Windows.
@@ -129,35 +196,9 @@ def write_validation_report(
 
     lines.extend(errors)
 
-    report_path.write_text(
-        "\n".join(lines),
-        encoding="utf-8-sig"
-    )
+    report_path.write_text("\n".join(lines), encoding="utf-8-sig")
 
     return report_path
-def safe_name(value: str) -> str:
-    value = str(value).strip()
-    value = re.sub(r'[\\/:*?"<>|]', "_", value)
-    return value or "item"
-
-
-def val(row, col, default=""):
-    if col in row and pd.notna(row[col]):
-        value = row[col]
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)
-        return str(value).strip()
-    return default
-
-
-
-def clean_digits(value: str) -> str:
-    if value is None:
-        return ""
-    value = str(value).strip()
-    if value.endswith(".0"):
-        value = value[:-2]
-    return re.sub(r"\D", "", value)
 
 
 def sticker_dimension_mm(row, column_name: str, default_mm: float) -> float:
@@ -183,8 +224,6 @@ def sticker_dimension_mm(row, column_name: str, default_mm: float) -> float:
         number *= 10
 
     return number
-
-
 
 
 def copy_old_sku_folder(
@@ -237,23 +276,22 @@ def copy_old_sku_folder(
 
         return (
             False,
-            f"לא נמצאה תיקייה ישנה בשם המק״ט {sku}. "
-            f"חיפוש בוצע בתיקיות: {searched_paths}",
+            (
+                f"לא נמצאה תיקייה ישנה בשם המק״ט {sku}. "
+                f"חיפוש בוצע בתיקיות: {searched_paths}"
+            ),
         )
 
     destination_folder = product_dir / f"{clean_sku} ישן"
 
-# בריצה שנייה: אם התיקייה כבר קיימת, מדלגים ולא מוחקים
+    # בריצה שנייה: אם התיקייה כבר קיימת, מדלגים ולא מוחקים
     if destination_folder.exists():
-        return (
-            True,
-            f"תיקיית היעד כבר קיימת, לא הועתקה מחדש: {destination_folder}"
-    )
+        return (True, f"תיקיית היעד כבר קיימת, לא הועתקה מחדש: {destination_folder}")
 
     shutil.copytree(
         source_folder,
         destination_folder,
-)
+    )
 
     return True, str(destination_folder)
 
@@ -265,8 +303,7 @@ def normalize_certificate_number(value: str) -> str:
 
     value = str(value).strip()
 
-    if value.endswith(".0"):
-        value = value[:-2]
+    value = value.removesuffix(".0")
 
     return value
 
@@ -283,9 +320,7 @@ def copy_certificate_pdf(
     EN <SKU>.pdf
     """
 
-    certificate_number = normalize_certificate_number(
-        certificate_number
-    )
+    certificate_number = normalize_certificate_number(certificate_number)
 
     if not certificate_number:
         return False, "לא הוזן מספר תעודה"
@@ -340,6 +375,8 @@ def local_file_to_data_uri(path_value: str) -> str:
 
     data = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:image/{ext};base64,{data}"
+
+
 def font_to_data_uri(filename):
     path = Path(__file__).resolve().parent / "Fonts" / filename
 
@@ -348,9 +385,12 @@ def font_to_data_uri(filename):
 
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:font/ttf;base64,{encoded}"
+
+
 def get_logo_data_uri():
-    logo_path = Path(__file__).parent / "ozveadar.jpeg"
-    return local_file_to_data_uri(str(logo_path))
+    return local_file_to_data_uri(str(LOGO_PATH))
+
+
 def barcode_url(barcode_value: str) -> str:
     """
     יוצר ברקוד EAN-13 באמצעות Zint ומחזיר Data URI מסוג SVG.
@@ -365,15 +405,11 @@ def barcode_url(barcode_value: str) -> str:
         barcode_type = "EANX"
 
     else:
-        raise ValueError(
-            f"הברקוד חייב להכיל 12 או 13 ספרות. התקבל: {digits}"
-        )
+        raise ValueError(f"הברקוד חייב להכיל 12 או 13 ספרות. התקבל: {digits}")
 
-    barcode_folder = Path(__file__).parent / "_barcodes"
-    barcode_folder.mkdir(parents=True, exist_ok=True)
-    svg_path = barcode_folder / f"{digits}_h39_g5_t1.svg"
-
-    if not svg_path.exists():
+    # Parallel jobs must never delete each other's barcode files.
+    with TemporaryDirectory(prefix="oz_barcode_") as folder:
+        svg_path = Path(folder) / "barcode.svg"
         zint_exe = get_zint_executable()
         command = [
             str(zint_exe),
@@ -397,9 +433,7 @@ def barcode_url(barcode_value: str) -> str:
                 check=False,
             )
         except FileNotFoundError as exc:
-            raise FileNotFoundError(
-                f"לא נמצא Zint להפעלה: {zint_exe}"
-            ) from exc
+            raise FileNotFoundError(f"לא נמצא Zint להפעלה: {zint_exe}") from exc
 
         if result.returncode != 0:
             raise RuntimeError(
@@ -412,8 +446,8 @@ def barcode_url(barcode_value: str) -> str:
         if not svg_path.exists():
             raise RuntimeError(f"Zint לא יצר את הקובץ: {svg_path}")
 
-    encoded = base64.b64encode(svg_path.read_bytes()).decode("ascii")
-    return f"data:image/svg+xml;base64,{encoded}"
+        encoded = base64.b64encode(svg_path.read_bytes()).decode("ascii")
+        return f"data:image/svg+xml;base64,{encoded}"
 
 
 async def html_to_pdf(html: str, output_pdf: Path, browser) -> None:
@@ -470,35 +504,39 @@ async def html_to_pdf(html: str, output_pdf: Path, browser) -> None:
 
 
 def extract_excel_images_by_sku(excel_path: Path, output_folder: Path):
-    wb = load_workbook(excel_path)
-    ws = wb.active
-
-    output_folder.mkdir(parents=True, exist_ok=True)
-
-    image_map = {}
-
-    # עמודת המק"ט אצלך היא A
-    sku_column = 1
-
-    for img in ws._images:
-        anchor = img.anchor._from
-        excel_row = anchor.row + 1
-
-        sku = ws.cell(row=excel_row, column=sku_column).value
-        if not sku:
-            continue
-
-        sku = safe_name(str(sku).replace(".0", ""))
-
-        img_path = output_folder / f"{sku}.jpeg"
-
-        with open(img_path, "wb") as f:
-            f.write(img._data())
-
-        image_map[sku] = img_path
-
-    return image_map
-
+    # openpyxl only supports OOXML. Legacy XLS data is read by pandas and xlrd.
+    if excel_path.suffix.lower() == ".xls":
+        return {}
+    wb = load_workbook(excel_path, data_only=True)
+    try:
+        ws = wb.worksheets[0]
+        sku_column = next(
+            (
+                cell.column
+                for cell in ws[1]
+                if " ".join(str(cell.value).replace("\ufeff", "").split()).upper()
+                == COL_SKU
+            ),
+            None,
+        )
+        image_map = {}
+        if sku_column is None:
+            return image_map
+        for img in ws._images:
+            anchor = getattr(img.anchor, "_from", None)
+            if anchor is None or anchor.row == 0:
+                continue
+            value = ws.cell(row=anchor.row + 1, column=sku_column).value
+            if value is None or not str(value).strip():
+                continue
+            sku = safe_name(val({COL_SKU: value}, COL_SKU))
+            output_folder.mkdir(parents=True, exist_ok=True)
+            img_path = output_folder / f"{sku}.jpeg"
+            img_path.write_bytes(img._data())
+            image_map[sku] = img_path
+        return image_map
+    finally:
+        wb.close()
 
 
 CARTON_HTML = """
@@ -560,7 +598,7 @@ html, body {
 /* תיאור המוצר */
 
 .description {
-   
+
     position: absolute;
     top: 82mm;
     right: 18mm;
@@ -577,7 +615,7 @@ html, body {
 /* מק"ט בצד ימין */
 
 .sku {
-   
+
     position: absolute;
     top: 137mm;
     right: 18mm;
@@ -629,7 +667,7 @@ html, body {
 }
 /* כמות - מתחת למק"ט בצד ימין */
 .quantity {
-    
+
     position: absolute;
     top: 163mm;
     right: 18mm;
@@ -646,7 +684,7 @@ html, body {
 <div class="sheet">
 
     <!-- לוגו עוז והדר -->
-    {% if logo%}
+    {% if logo %}
     <img
         class="reference-logo"
         src="{{ logo }}"
@@ -662,10 +700,13 @@ html, body {
     <div class="sku">
         מק״ט - {{ sku }}
     </div>
+    {% if pcs %}
     <div class="quantity">
          כמות: {{ pcs }}
     </div>
+    {% endif %}
 
+    {% if barcode_url %}
     <!-- ברקוד -->
     <div class="barcode-area">
 
@@ -683,14 +724,12 @@ html, body {
             alt="Barcode">
 
     </div>
+    {% endif %}
 
 </div>
 </body>
 </html>
 """
-
-
-
 
 
 WARNING_HTML = """
@@ -764,13 +803,24 @@ html, body {
     margin: .35mm auto 0;
     object-fit: contain;
 }
+/* Center the two remaining lines only when ST has no barcode. */
+.label.text-only {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1mm;
+}
+.text-only .sku { font-size: 4mm; direction: ltr; overflow: hidden; }
+.text-only .description { font-size: 3mm; margin: 0; }
 </style>
 </head>
 <body>
-<div class="label">
-    <div class="sku">{{ sku }}</div>
-    <div class="description">{{ name }}</div>
+<div class="label{% if not barcode_url %} text-only{% endif %}">
+    <div class="sku{% if not barcode_url %} auto-fit-text{% endif %}" data-min-font-mm="1.5">{{ sku }}</div>
+    <div class="description{% if not barcode_url %} auto-fit-text{% endif %}" data-min-font-mm="1.4">{{ name }}</div>
+    {% if barcode_url %}
     <img class="barcode" src="{{ barcode_url }}">
+    {% endif %}
 </div>
 </body>
 </html>
@@ -778,75 +828,32 @@ html, body {
 """
 
 
-
 async def render_templates(row, product_dir: Path, browser, photo_data: str = ""):
     sku = val(row, COL_SKU)
-    
-    pcs = val(row, COL_PCS)
-    
     barcode_value = val(row, COL_BARCODE)
-   
-    # המידות נלקחות מהאקסל; ברירת המחדל היא 60×40 מ"מ.
-    # נתמך גם פורמט ישן של 6×4.
-    x_html = 38
-    Y_html = 25
-    barcode_digits = clean_digits(barcode_value)
-   
-    name= val(row, COL_NAME)
-    if len(barcode_digits) not in (12, 13):
-        raise ValueError(
-            f"ברקוד לא תקין למק״ט {sku}: {barcode_digits}. "
-            "נדרשות 12 ספרות עבור UPC-A או 13 עבור EAN-13"
-        )
-    
-    scale_x = 1
-    scale_y = 1   
-    scale = (scale_x + scale_y) / 2
-    
-   
+    barcode_src = ""
+    if barcode_value:
+        barcode_src = await asyncio.to_thread(barcode_url, barcode_value)
     context = {
         "sku": sku,
-        
-        "pcs": pcs,
-        
-        "barcode": clean_digits(barcode_value),
-        "barcode_url": barcode_url(barcode_value),
-      
+        "name": val(row, COL_NAME),
+        "pcs": val(row, COL_PCS),
+        "barcode_url": barcode_src,
         "photo_data": photo_data,
-        "range": range,
-        "logo": local_file_to_data_uri(str(LOGO_PATH)),
-        "width_warning":x_html,
-        "height_warning":Y_html,
-
-        
-        "scale_x": scale_x,
-        "scale_y": scale_y,
-        "scale": scale,
-        "name":name,
+        "logo": get_logo_data_uri(),
+        "width_warning": 38,
+        "height_warning": 25,
         "barcode_width_mr": BARCODE_WIDTH_MR_MM,
-        
         "barcode_width_st": BARCODE_WIDTH_ST_MM,
         "font_drog_normal": font_to_data_uri("DROGM.TTF"),
         "font_drog_bold": font_to_data_uri("DROGB.TTF"),
-       
     }
-    
-   
-
-    await html_to_pdf(
-        Template(CARTON_HTML).render(**context),
-        product_dir / f"{safe_name(sku)}_MR.pdf",
-        browser,
-    )
-   
-    await html_to_pdf(
-        Template(WARNING_HTML).render(**context),
-        product_dir / f"{safe_name(sku)}_ST.pdf",
-        browser,
-    )
-
-
-import zipfile   # <-- להוסיף בראש הקובץ, ליד שאר ה-imports
+    for kind, template in (("MR", CARTON_HTML), ("ST", WARNING_HTML)):
+        await html_to_pdf(
+            Template(template, autoescape=True).render(**context),
+            product_dir / f"{safe_name(sku)}_{kind}.pdf",
+            browser,
+        )
 
 
 def zip_output_folder(output_root: Path, zip_name: str = "כל_המוצרים") -> Path:
@@ -866,74 +873,32 @@ def zip_output_folder(output_root: Path, zip_name: str = "כל_המוצרים") 
 
     return zip_path
 
+
 async def process_excel(
     excel_path: str,
     output_root: str,
     certificate_folder: str = "",
-    progress_callback=None
+    progress_callback=None,
 ):
     excel_path = Path(excel_path)
     output_root = Path(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
 
-    barcode_cache_folder = Path(__file__).parent / "_barcodes"
-    if barcode_cache_folder.exists():
-        shutil.rmtree(barcode_cache_folder, ignore_errors=True)
-
-    old_folder_errors = []
-
-    df = pd.read_excel(excel_path, dtype=str)
-
-    df.columns = [
-        str(column)
-        .replace("\ufeff", "")
-        .replace("\xa0", " ")
-        .strip()
-        for column in df.columns
- ]
-
-    required_columns = [
-        COL_SKU, COL_BARCODE,
-        COL_NAME
-    ]
-
-    missing_columns = [c for c in required_columns if c not in df.columns]
-
-    if missing_columns:
-        raise ValueError("חסרות עמודות באקסל: " + ", ".join(missing_columns))
-
-    all_errors = []
-    valid_row_indexes = []
-
-    for index, row in df.iterrows():
-        excel_row_number = index + 2
-        row_errors = validate_product_row(row, excel_row_number)
-
-        if row_errors:
-            all_errors.extend(row_errors)
-        else:
-            valid_row_indexes.append(index)
-
-    report_path = None
-
-    if all_errors:
-        report_path = write_validation_report(output_root, all_errors)
-    else:
-        old_report = output_root / "שגיאות_נתונים.txt"
-        if old_report.exists():
-            old_report.unlink()
-
-    if not valid_row_indexes:
-        raise ValueError(
-            "לא נמצאו מוצרים תקינים ליצירת PDF.\n"
-            f"דוח השגיאות נוצר כאן:\n{report_path}"
-        )
+    checked = await asyncio.to_thread(inspect_excel, excel_path)
+    df = checked.df
+    valid_row_indexes = checked.indexes
+    all_errors = checked.errors
+    report_path = (
+        write_validation_report(output_root, all_errors) if all_errors else None
+    )
 
     extracted_images_dir = output_root / "_excel_images"
-    image_map = extract_excel_images_by_sku(excel_path, extracted_images_dir)
-
+    image_map = await asyncio.to_thread(
+        extract_excel_images_by_sku, excel_path, extracted_images_dir
+    )
     total = len(valid_row_indexes)
     created_products = 0
+    used_folders = {"_excel_images", "שגיאות_נתונים.txt"}
 
     # ה-ZIP נפתח *מיד* בהתחלה, ונכתב אליו מוצר-מוצר במקום בסוף בבת אחת
     zip_path = output_root.parent / "כל_המוצרים.zip"
@@ -954,34 +919,41 @@ async def process_excel(
 
             try:
                 for progress_index, dataframe_index in enumerate(
-                    valid_row_indexes, start=1,
+                    valid_row_indexes,
+                    start=1,
                 ):
-                    if progress_index > 1 and (progress_index - 1) % BROWSER_RECYCLE_EVERY == 0:
+                    if (
+                        progress_index > 1
+                        and (progress_index - 1) % BROWSER_RECYCLE_EVERY == 0
+                    ):
                         await browser.close()
                         browser = await launch_browser(p)
 
                     row = df.loc[dataframe_index]
                     sku = val(row, COL_SKU)
-                   
+
                     clean_sku = safe_name(sku)
 
-                    folder_name = (
-                        clean_sku or  f"row_{dataframe_index + 2}"
-                    )
+                    # Avoid overwriting two versions of one SKU in the same ZIP.
+                    folder_name = clean_sku
+                    counter = 1
+                    while folder_name.casefold() in used_folders:
+                        counter += 1
+                        folder_name = f"{clean_sku}_{counter}"
+                    used_folders.add(folder_name.casefold())
 
                     product_dir = output_root / folder_name
                     product_dir.mkdir(parents=True, exist_ok=True)
-
-                   
 
                     photo_path = image_map.get(clean_sku)
                     photo_data = (
                         local_file_to_data_uri(str(photo_path)) if photo_path else ""
                     )
 
-                    await render_templates(row, product_dir, browser, photo_data=photo_data)
+                    await render_templates(
+                        row, product_dir, browser, photo_data=photo_data
+                    )
                     created_products += 1
-              
 
                     # *** החדש - כותבים את קבצי המוצר הזה ל-ZIP מיד,
                     # ואז מוחקים אותם מהדיסק - לפני שעוברים למוצר הבא ***
@@ -1005,10 +977,6 @@ async def process_excel(
                     zf.write(file_path, arcname)
             shutil.rmtree(extracted_images_dir, ignore_errors=True)
 
-        old_folder_report_path = None
-
-        
-
         if report_path and report_path.exists():
             zf.write(report_path, "שגיאות_נתונים.txt")
 
@@ -1016,9 +984,8 @@ async def process_excel(
 
     return {
         "created_products": created_products,
-        "invalid_rows": len(df) - total,
+        "invalid_rows": checked.invalid_rows,
         "error_count": len(all_errors),
         "report_path": report_path,
-       
         "zip_path": zip_path,
     }

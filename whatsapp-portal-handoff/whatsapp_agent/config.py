@@ -1,0 +1,164 @@
+"""הגדרות וקבועים לסוכן הוואטסאפ של פורטל העובדים (אדר שמואל 26).
+
+כל הטוקנים והסיסמאות נטענים אך ורק ממשתני הסביבה (Render Environment Variables).
+אין לשמור אף סיסמה או טוקן בתוך הקוד או ב-Git.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+DEFAULT_IGNORED_PHONES: tuple[str, ...] = (
+    "0502960511",
+    "0532720500",
+    "0533387337",
+)
+
+# שדות Airtable המותרים לקריאה בלבד (אימות קפדני: אפס זמני ליקוט / עובדים / עלויות / לקוחות אחרים)
+ALLOWED_AIRTABLE_CUSTOMER_FIELDS: tuple[str, ...] = (
+    "מספר לקוח",
+    "שם לקוח",
+    "שם איש קשר",
+    "טלפון",
+    "כתובת",
+    "עיר",
+)
+
+ALLOWED_AIRTABLE_ORDER_READ_FIELDS: tuple[str, ...] = (
+    "מספר הזמנה",
+    "תאריך אספקה",
+    "מספר לקוח",
+    "שם לקוח",
+    "טלפון",
+    "כתובת",
+    "עיר",
+    "סטטוס",
+    "כמות משטחים",
+    "הערות אספקה",
+    "אישור אספקה",
+    "סטטוס שיחה",
+)
+
+# השדה היחיד שמותר לכתוב אליו כתגובה במלל חופשי לתבנית הערות אספקה
+ALLOWED_AIRTABLE_NOTE_WRITE_FIELDS: tuple[str, ...] = ("הערות אספקה",)
+
+# סטטוסים שאינם מוצגים לשאלות "מתי אקבל את ההזמנה?"
+EXCLUDED_OPEN_DELIVERY_STATUSES: frozenset[str] = frozenset({"הועמס", "נשלח ללקוח"})
+
+# שדות פנימיים שלעולם אסור שייכנסו לתשובת לקוח
+FORBIDDEN_OUTPUT_MARKERS: tuple[str, ...] = (
+    "cost_price",
+    "AIRTABLE_TOKEN",
+    "COMAX_LOGIN_PASSWORD",
+    "WHATSAPP_CLOUD_TOKEN",
+    "WHATSAPP_BOT_SECRET",
+    "SMTP_PASS",
+    "שעת התחלה",
+    "שעת סיום",
+    "זמן ליקוט",
+    "שם עובד",
+)
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    airtable_token: str = ""
+    airtable_base_id: str = "appnBhDHcxBBWPi4t"
+    airtable_orders_table: str = "tblMA8bZIRPSTy5QG"
+    airtable_customers_table: str = "tblCdKc1hY4K4hko7"
+    enable_airtable_note_write: bool = False
+    enable_airtable_status_write: bool = False
+
+    # חיבור למנוע האתר adar26.co.il (מלאי, צפי הגעה, תמונת מוצר, מחיר לקוח, הזמנות, TaxInvoiceSales)
+    site_api_url: str = "https://adar26.co.il/api/webhooks/ai-bot"
+    site_bot_secret: str = ""
+
+    # אבטחת endpoints של הפורטל (Make / UI נציגה / Meta)
+    portal_make_secret: str = ""
+    portal_admin_api_key: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_cloud_token: str = ""
+    whatsapp_phone_id: str = ""
+    whatsapp_mss_rep_phone: str = ""
+
+    # התראות מייל למשרד
+    office_alert_email: str = "office@adar26.co.il"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = "אדר שמואל 26 בע״מ - משרד <office@adar26.co.il>"
+
+    # אחסון שיחות ופניות מ.ס.ש
+    sqlite_db_path: str = "whatsapp_agent.db"
+
+    # מספרי טלפון נוספים להתעלמות (מופרדים בפסיק)
+    extra_ignored_phones: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def airtable_configured(self) -> bool:
+        return bool(
+            self.airtable_token
+            and self.airtable_base_id
+            and self.airtable_orders_table
+            and self.airtable_customers_table
+        )
+
+    @property
+    def meta_send_configured(self) -> bool:
+        return bool(self.whatsapp_cloud_token and self.whatsapp_phone_id)
+
+    @property
+    def site_api_configured(self) -> bool:
+        return bool(self.site_api_url and self.site_bot_secret)
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and (not self.smtp_user or self.smtp_pass))
+
+
+def _bool_env(name: str, default: bool = False) -> bool:
+    val = os.getenv(name, "").strip().lower()
+    if not val:
+        return default
+    return val in {"1", "true", "yes", "on"}
+
+
+def load_settings_from_env() -> AgentSettings:
+    raw_extra = os.getenv("WHATSAPP_IGNORED_PHONES", "").strip()
+    extra = tuple(p.strip() for p in raw_extra.replace(";", ",").split(",") if p.strip())
+    port_raw = os.getenv("SMTP_PORT", "587").strip()
+    port = int(port_raw) if port_raw.isdigit() else 587
+
+    return AgentSettings(
+        airtable_token=os.getenv("AIRTABLE_TOKEN", "").strip(),
+        airtable_base_id=os.getenv("AIRTABLE_BASE_ID", "appnBhDHcxBBWPi4t").strip(),
+        airtable_orders_table=os.getenv("AIRTABLE_ORDERS_TABLE", "tblMA8bZIRPSTy5QG").strip(),
+        airtable_customers_table=os.getenv("AIRTABLE_CUSTOMERS_TABLE", "tblCdKc1hY4K4hko7").strip(),
+        enable_airtable_note_write=_bool_env("ENABLE_AIRTABLE_NOTE_WRITE", False),
+        enable_airtable_status_write=_bool_env("ENABLE_AIRTABLE_STATUS_WRITE", False),
+        site_api_url=os.getenv(
+            "ADAR26_SITE_API_URL", "https://adar26.co.il/api/webhooks/ai-bot"
+        ).strip(),
+        site_bot_secret=os.getenv("WHATSAPP_BOT_SECRET", "").strip(),
+        portal_make_secret=os.getenv("PORTAL_MAKE_SECRET", os.getenv("WHATSAPP_BOT_SECRET", "")).strip(),
+        portal_admin_api_key=os.getenv("PORTAL_AGENT_API_KEY", "").strip(),
+        whatsapp_verify_token=os.getenv("WHATSAPP_VERIFY_TOKEN", "").strip(),
+        whatsapp_app_secret=os.getenv("WHATSAPP_APP_SECRET", "").strip(),
+        whatsapp_cloud_token=os.getenv("WHATSAPP_CLOUD_TOKEN", "").strip(),
+        whatsapp_phone_id=os.getenv("WHATSAPP_PHONE_ID", "").strip(),
+        whatsapp_mss_rep_phone=os.getenv("WHATSAPP_MSS_REP_PHONE", "").strip(),
+        office_alert_email=os.getenv("WHATSAPP_OFFICE_ALERT_EMAIL", "office@adar26.co.il").strip(),
+        smtp_host=os.getenv("SMTP_HOST", "").strip(),
+        smtp_port=port,
+        smtp_user=os.getenv("SMTP_USER", "").strip(),
+        smtp_pass=(os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip(),
+        smtp_from=os.getenv(
+            "EMAIL_FROM", "אדר שמואל 26 בע״מ - משרד <office@adar26.co.il>"
+        ).strip(),
+        sqlite_db_path=os.getenv("WHATSAPP_AGENT_DB_PATH", "whatsapp_agent.db").strip(),
+        extra_ignored_phones=extra,
+    )

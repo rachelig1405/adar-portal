@@ -73,6 +73,7 @@ AIRTABLE_ATTENDANCE_TABLE=os.getenv("AIRTABLE_ATTENDANCE_TABLE")
 AIRTABLE_LOADINGS_TABLE = os.getenv(
     "AIRTABLE_LOADINGS_TABLE"
 )
+from oz_sticker_api import oz_upload_router
 from DB import get_customers,airtable_headers
 from DB import create_customer
 from DB import get_table_records
@@ -121,7 +122,13 @@ app.include_router(
 app.include_router(tasks_router)
 app.include_router(image_excel_router)
 app.include_router(pallet_check_router)
-
+app.include_router(
+    oz_upload_router(
+        storage=PERSISTENT_STORAGE,
+        create_job=create_pdf_job,
+        run_job=run_create_pdfs_new_job,
+    )
+)
 app.include_router(forecast_locations_router)
 # הפעלת מנהל התור בעת עליית השרת
 @app.on_event("startup")
@@ -1151,127 +1158,6 @@ def loading_finish_preview():
 # API חדש - יצירת מדבקות MR ו-ST החדשות
 # ==========================================
 
-@app.post("/api/products/create-pdfs-new")
-async def create_product_pdfs_new(
-    background_tasks: BackgroundTasks,
-    excel_file: UploadFile = File(...),
-):
-    excel_name = excel_file.filename or ""
-
-    if not excel_name.lower().endswith((".xlsx", ".xls")):
-        raise HTTPException(
-            status_code=400,
-            detail="יש להעלות קובץ Excel מסוג XLSX או XLS.",
-        )
-
-    # תיקיית עבודה נפרדת לכל בקשה
-    work_root = PERSISTENT_STORAGE / f"job_new_{uuid.uuid4()}"
-    work_root.mkdir(parents=True, exist_ok=True)
-
-    excel_dir = work_root / "excel"
-    output_dir = work_root / "output"
-
-    excel_dir.mkdir(parents=True, exist_ok=True)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    safe_excel_name = Path(excel_name).name
-    excel_path = excel_dir / safe_excel_name
-
-    # שמירת האקסל לדיסק הקבוע
-    with excel_path.open("wb") as destination:
-        while chunk := await excel_file.read(1024 * 1024):
-            destination.write(chunk)
-
-    job_id = create_pdf_job()
-
-    # הפעלת מנגנון המדבקות החדש
-    background_tasks.add_task(
-        run_create_pdfs_new_job,
-        job_id=job_id,
-        excel_path=excel_path,
-        output_dir=output_dir,
-        work_root=work_root,
-    )
-
-    return {"job_id": job_id}
-
-
-# ==========================================
-# בדיקת סטטוס המדבקות החדשות
-# ==========================================
-
-@app.get("/api/products/create-pdfs-new/status/{job_id}")
-def get_create_pdfs_new_status(job_id: str):
-    job = read_job(job_id)
-
-    if job is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Job לא נמצא"
-        )
-
-    response = {
-        "status": job["status"],
-        "progress": job["progress"],
-        "total": job["total"],
-    }
-
-    if job["status"] == JobStatus.FAILED:
-        response["error"] = job["error"]
-
-    return response
-
-
-# ==========================================
-# הורדת ZIP של המדבקות החדשות
-# ==========================================
-
-@app.get("/api/products/create-pdfs-new/download/{job_id}")
-def download_create_pdfs_new_zip(
-    job_id: str,
-    background_tasks: BackgroundTasks,
-):
-    job = read_job(job_id)
-
-    if job is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Job לא נמצא"
-        )
-
-    if job["status"] != JobStatus.DONE:
-        raise HTTPException(
-            status_code=409,
-            detail="הקובץ עדיין לא מוכן"
-        )
-
-    zip_path = job["zip_path"]
-
-    if not zip_path or not Path(zip_path).exists():
-        raise HTTPException(
-            status_code=404,
-            detail="קובץ ה-ZIP לא נמצא"
-        )
-
-    work_root = job.get("work_root")
-
-    def cleanup_after_download():
-        if work_root and Path(work_root).exists():
-            shutil.rmtree(
-                work_root,
-                ignore_errors=True
-            )
-
-        _job_file(job_id).unlink(missing_ok=True)
-
-    background_tasks.add_task(cleanup_after_download)
-
-    return FileResponse(
-        path=zip_path,
-        media_type="application/zip",
-        filename="product_pdfs_new.zip",
-        background=background_tasks,
-    )
 ##חיפוש העמסה פתוחה
 @app.get("/api/loading/current")
 def current_loading():

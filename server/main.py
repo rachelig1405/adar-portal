@@ -39,6 +39,7 @@ from NutstoreExcel import router as nutstore_router
 from MissingFactoryReport import router as missing_report_router
 from Containers import build_container_unloading_router
 from Tasks import router as tasks_router
+from oz_sticker_api import oz_upload_router
 from Scans import (
     ScanRequest,
     create_loading_scan,
@@ -1395,3 +1396,89 @@ def switch_worker(
             "role": "warehouse"
         }
     }
+# API חדש - יצירת מדבקות MR ו-ST החדשות
+# ==========================================
+
+app.include_router(
+    oz_upload_router(
+        storage=PERSISTENT_STORAGE,
+        create_job=create_pdf_job,
+        run_job=run_create_pdfs_new_job,
+    )
+)
+# ==========================================
+# בדיקת סטטוס המדבקות החדשות
+# ==========================================
+
+@app.get("/api/products/create-pdfs-new/status/{job_id}")
+def get_create_pdfs_new_status(job_id: str):
+    job = read_job(job_id)
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Job לא נמצא"
+        )
+
+    response = {
+        "status": job["status"],
+        "progress": job["progress"],
+        "total": job["total"],
+    }
+
+    if job["status"] == JobStatus.FAILED:
+        response["error"] = job["error"]
+
+    return response
+
+
+# ==========================================
+# הורדת ZIP של המדבקות החדשות
+# ==========================================
+
+@app.get("/api/products/create-pdfs-new/download/{job_id}")
+def download_create_pdfs_new_zip(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+):
+    job = read_job(job_id)
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Job לא נמצא"
+        )
+
+    if job["status"] != JobStatus.DONE:
+        raise HTTPException(
+            status_code=409,
+            detail="הקובץ עדיין לא מוכן"
+        )
+
+    zip_path = job["zip_path"]
+
+    if not zip_path or not Path(zip_path).exists():
+        raise HTTPException(
+            status_code=404,
+            detail="קובץ ה-ZIP לא נמצא"
+        )
+
+    work_root = job.get("work_root")
+
+    def cleanup_after_download():
+        if work_root and Path(work_root).exists():
+            shutil.rmtree(
+                work_root,
+                ignore_errors=True
+            )
+
+        _job_file(job_id).unlink(missing_ok=True)
+
+    background_tasks.add_task(cleanup_after_download)
+
+    return FileResponse(
+        path=zip_path,
+        media_type="application/zip",
+        filename="product_pdfs_new.zip",
+        background=background_tasks,
+    )

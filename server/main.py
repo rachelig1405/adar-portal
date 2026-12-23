@@ -122,13 +122,7 @@ app.include_router(
 app.include_router(tasks_router)
 app.include_router(image_excel_router)
 app.include_router(pallet_check_router)
-app.include_router(
-    oz_upload_router(
-        storage=PERSISTENT_STORAGE,
-        create_job=create_pdf_job,
-        run_job=run_create_pdfs_new_job,
-    )
-)
+
 app.include_router(forecast_locations_router)
 # הפעלת מנהל התור בעת עליית השרת
 @app.on_event("startup")

@@ -1,0 +1,252 @@
+"""מסווג כוונות היברידי מבוסס OpenAI Responses API עם Fallback דטרמיניסטי ל-Regex.
+
+עקרונות עבודה:
+- חוקי מערכת קשיחים (כפתורי תבנית, תגובה לתבנית הערות אספקה) נבדקים לפני כל קריאה ל-AI.
+- המודל (ברירת מחדל: `gpt-6-luna` עם `reasoning.effort = none`) מחזיר JSON קשיח בלבד (Structured Outputs).
+- אין שליחה של פרטי לקוח, מספרי טלפון או נתוני Airtable ל-OpenAI — רק טקסט קצר של ההודעות האחרונות.
+- בכל שגיאת רשת, Timeout, חוסר במפתח או רמת ביטחון נמוכה — מתבצעת נפילה אוטומטית ובטוחה ל-Regex.
+- אפס תלויות חיצוניות (משתמש ב-`urllib.request` בלבד, בדומה לשאר הקוד בחבילה).
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+from .config import AgentSettings
+from .phone_utils import classify_intent as classify_intent_regex
+
+VALID_INTENTS: tuple[str, ...] = (
+    "greeting",
+    "driver_eta",
+    "pallets_count",
+    "delivery_address",
+    "delivery_date",
+    "allocation_number",
+    "issue_or_credit",
+    "invoice_or_ledger",
+    "new_order_request",
+    "order_export_or_price",
+    "stock_or_eta",
+)
+
+_REASONING_MODEL_PREFIXES: tuple[str, ...] = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+
+_SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבור סוכן הוואטסאפ של חברת אדר שמואל 26 בע"מ (סיטונאות והפצה ללקוחות עסקיים).
+תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-11 הכוונות המותרות.
+
+הגדרות הכוונות (בחר את המדויקת ביותר):
+0. "greeting": הלקוח שלח ברכה או פנייה ראשונית בלבד ללא שאלה או בקשה עדיין (למשל "היי", "שלום", "בוקר טוב", "מה נשמע", "היי מיה"). חשוב: אם ההודעה כוללת גם ברכה וגם שאלה/בקשה (למשל "היי, מתי מגיע הנהג?") — אל תבחר "greeting", אלא את הכוונה של השאלה עצמה!
+1. "driver_eta": הלקוח שואל איפה הנהג / המשאית / המשלוח של היום, מתי הנהג מגיע היום, או מדווח שהסחורה/המשלוח טרם הגיעו או מתעכבים היום.
+2. "pallets_count": הלקוח שואל כמה משטחים יש בהזמנה או במשלוח שלו (לא שאלה על מחיר של משטחים!).
+3. "delivery_address": הלקוח שואל לאיזו כתובת / סניף נשלחת ההזמנה או מה כתובת האספקה הרשומה.
+4. "delivery_date": הלקוח שואל באיזה תאריך או יום הוא יקבל את ההזמנה הקיימת שלו (מועד אספקה). חשוב: אם הלקוח שואל מתי מוצר/מק"ט/מכולה מגיעים למלאי — זה "stock_or_eta", לא "delivery_date".
+5. "allocation_number": הלקוח מבקש מספר הקצאה לחשבונית או אישור רשות המיסים.
+6. "issue_or_credit": הלקוח מדווח על חוסר, עודף, מוצר פגום/שבור/תקול, טעות בחיוב, או מבקש זיכוי או הנחה.
+7. "invoice_or_ledger": הלקוח מבקש חשבונית, קבלה, כרטסת, בירור חוב או יתרה.
+8. "new_order_request": הלקוח רוצה לבצע הזמנה חדשה או להוסיף פריטים להזמנה.
+9. "order_export_or_price": הלקוח שואל מחיר/עלות של מוצר או מבקש לראות/לייצא את ההזמנות שלו (PDF / אקסל).
+10. "stock_or_eta": שאלות מלאי, זמינות מוצר, צפי הגעת מוצר/מכולה למלאי, תמונת מוצר, או כל שאלה כללית אחרת שמתאימה לטיפול שרת האתר.
+
+כללים נוספים:
+- השתמש בהקשר של ההודעות הקודמות (אם סופקו) כדי להבין הודעות המשך קצרות כמו "ומחר?", "וכמה משטחים?", "ולאן זה נשלח?".
+- סמן "asks_tomorrow": true רק אם הלקוח מתייחס במפורש לאספקה של מחר (למשל "מחר", "למחר", "ומחר?").
+- תן "confidence" ריאלי בין 0.0 ל-1.0. אם ההודעה מעורפלת או לא ברורה, תן confidence נמוך (מתחת ל-0.65).
+"""
+
+_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "intent": {
+            "type": "string",
+            "enum": list(VALID_INTENTS),
+        },
+        "confidence": {
+            "type": "number",
+        },
+        "asks_tomorrow": {
+            "type": "boolean",
+        },
+    },
+    "required": ["intent", "confidence", "asks_tomorrow"],
+}
+
+
+@dataclass(frozen=True)
+class IntentClassification:
+    intent: str
+    source: str  # "rule" | "openai" | "regex"
+    confidence: float = 1.0
+    asks_tomorrow: bool = False
+    fallback_reason: str | None = None
+
+
+def _extract_response_text(data: dict[str, Any]) -> str:
+    """חילוץ טקסט הפלט מתשובת OpenAI Responses API."""
+    direct = data.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+
+    for item in data.get("output") or []:
+        if not isinstance(item, dict):
+            continue
+        for part in item.get("content") or []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") in {"output_text", "text"} and isinstance(part.get("text"), str):
+                text = part["text"].strip()
+                if text:
+                    return text
+    return ""
+
+
+class OpenAIIntentClassifier:
+    def __init__(self, settings: AgentSettings) -> None:
+        self.s = settings
+
+    @property
+    def configured(self) -> bool:
+        return self.s.openai_classifier_configured
+
+    def _build_input_messages(
+        self,
+        text: str,
+        recent_messages: Sequence[dict[str, Any]] | None = None,
+    ) -> list[dict[str, str]]:
+        items: list[dict[str, str]] = []
+        if recent_messages:
+            for msg in list(recent_messages)[-4:]:
+                body = str(msg.get("text") or "").strip()[:400]
+                if not body:
+                    continue
+                role = "user" if msg.get("direction") == "in" else "assistant"
+                items.append({"role": role, "content": body})
+        items.append({"role": "user", "content": text[:1000]})
+        return items
+
+    def _call_openai(
+        self,
+        text: str,
+        recent_messages: Sequence[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        model = (self.s.openai_model or "gpt-6-luna").strip()
+        payload: dict[str, Any] = {
+            "model": model,
+            "instructions": _SYSTEM_INSTRUCTIONS,
+            "input": self._build_input_messages(text, recent_messages),
+            "max_output_tokens": 120,
+            "store": False,
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": "whatsapp_intent_classification",
+                    "strict": True,
+                    "schema": _JSON_SCHEMA,
+                }
+            },
+        }
+        effort = (self.s.openai_reasoning_effort or "").strip().lower()
+        if effort and model.lower().startswith(_REASONING_MODEL_PREFIXES):
+            payload["reasoning"] = {"effort": effort}
+
+        base_url = (self.s.openai_api_base_url or "https://api.openai.com/v1").rstrip("/")
+        req = urllib.request.Request(
+            f"{base_url}/responses",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.s.openai_api_key}",
+            },
+            method="POST",
+        )
+        timeout = max(1.0, float(self.s.openai_classifier_timeout_sec or 4.0))
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def classify(
+        self,
+        text: str,
+        *,
+        message_type: str = "text",
+        is_delivery_note_template_reply: bool = False,
+        recent_messages: Sequence[dict[str, Any]] | None = None,
+    ) -> IntentClassification:
+        # 1. חוקים דטרמיניסטיים קשיחים (אפס קריאה ל-AI)
+        if message_type in {"button", "interactive"}:
+            return IntentClassification(intent="template_button_passthrough", source="rule")
+        if is_delivery_note_template_reply:
+            return IntentClassification(intent="delivery_note_reply", source="rule")
+
+        clean = (text or "").strip()
+        asks_tomorrow_regex = "מחר" in clean
+
+        if not clean:
+            return IntentClassification(intent="stock_or_eta", source="rule")
+
+        # 2. אם OpenAI לא מוגדר או כבוי — עבודה מלאה מול Regex
+        if not self.configured:
+            return IntentClassification(
+                intent=classify_intent_regex(
+                    clean,
+                    message_type=message_type,
+                    is_delivery_note_template_reply=is_delivery_note_template_reply,
+                ),
+                source="regex",
+                asks_tomorrow=asks_tomorrow_regex,
+                fallback_reason="openai_unconfigured",
+            )
+
+        # 3. סיווג מבוסס OpenAI עם Fallback בטוח ל-Regex
+        try:
+            raw_resp = self._call_openai(clean, recent_messages=recent_messages)
+            output_text = _extract_response_text(raw_resp)
+            if not output_text:
+                raise ValueError("empty_openai_output")
+            parsed = json.loads(output_text)
+            intent = str(parsed.get("intent") or "").strip()
+            confidence = float(parsed.get("confidence", 0.0))
+            confidence = max(0.0, min(1.0, confidence))
+            asks_tomorrow = bool(parsed.get("asks_tomorrow", False)) or asks_tomorrow_regex
+
+            if intent not in VALID_INTENTS:
+                raise ValueError(f"invalid_intent:{intent}")
+
+            if confidence < self.s.openai_min_confidence:
+                return IntentClassification(
+                    intent=classify_intent_regex(
+                        clean,
+                        message_type=message_type,
+                        is_delivery_note_template_reply=is_delivery_note_template_reply,
+                    ),
+                    source="regex",
+                    confidence=confidence,
+                    asks_tomorrow=asks_tomorrow,
+                    fallback_reason="low_confidence",
+                )
+
+            return IntentClassification(
+                intent=intent,
+                source="openai",
+                confidence=confidence,
+                asks_tomorrow=asks_tomorrow,
+            )
+        except urllib.error.HTTPError as e:
+            reason = f"openai_http_{e.code}"
+        except Exception as e:
+            reason = f"openai_err_{type(e).__name__}"
+
+        return IntentClassification(
+            intent=classify_intent_regex(
+                clean,
+                message_type=message_type,
+                is_delivery_note_template_reply=is_delivery_note_template_reply,
+            ),
+            source="regex",
+            confidence=0.0,
+            asks_tomorrow=asks_tomorrow_regex,
+            fallback_reason=reason,
+        )

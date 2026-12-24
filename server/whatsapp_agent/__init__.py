@@ -1,10 +1,13 @@
 """סוכן הוואטסאפ של פורטל העובדים — אדר שמואל 26 בע\"מ."""
 
 from .config import AgentSettings, load_settings_from_env
+from .intent_classifier import IntentClassification, OpenAIIntentClassifier
 from .orchestrator import WhatsAppAgentService
 
 __all__ = [
     "AgentSettings",
+    "IntentClassification",
+    "OpenAIIntentClassifier",
     "WhatsAppAgentService",
     "create_whatsapp_agent_router",
     "load_settings_from_env",

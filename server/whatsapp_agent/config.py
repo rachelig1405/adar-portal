@@ -24,6 +24,7 @@ ALLOWED_AIRTABLE_CUSTOMER_FIELDS: tuple[str, ...] = (
     "טלפון",
     "כתובת",
     "עיר",
+    "סטטוס שיחה",
 )
 
 ALLOWED_AIRTABLE_ORDER_READ_FIELDS: tuple[str, ...] = (
@@ -54,6 +55,7 @@ FORBIDDEN_OUTPUT_MARKERS: tuple[str, ...] = (
     "COMAX_LOGIN_PASSWORD",
     "WHATSAPP_CLOUD_TOKEN",
     "WHATSAPP_BOT_SECRET",
+    "OPENAI_API_KEY",
     "SMTP_PASS",
     "שעת התחלה",
     "שעת סיום",
@@ -69,11 +71,25 @@ class AgentSettings:
     airtable_orders_table: str = "tblMA8bZIRPSTy5QG"
     airtable_customers_table: str = "tblCdKc1hY4K4hko7"
     enable_airtable_note_write: bool = False
-    enable_airtable_status_write: bool = False
+    enable_airtable_status_write: bool = True
+
+    # ניהול מחזור חיי שיחה (פתיחה ב-"אוטומטי" ואיפוס לריק לאחר חוסר פעילות)
+    conversation_inactivity_timeout_minutes: int = 60
+    inactivity_sweep_interval_seconds: int = 60
+    enable_inactivity_sweeper: bool = True
 
     # חיבור למנוע האתר adar26.co.il (מלאי, צפי הגעה, תמונת מוצר, מחיר לקוח, הזמנות, TaxInvoiceSales)
     site_api_url: str = "https://adar26.co.il/api/webhooks/ai-bot"
     site_bot_secret: str = ""
+
+    # מסווג כוונות היברידי מבוסס OpenAI (עם Fallback אוטומטי ל-Regex)
+    openai_api_key: str = ""
+    openai_model: str = "gpt-6-luna"
+    openai_reasoning_effort: str = "none"
+    enable_ai_intent_classifier: bool = True
+    openai_classifier_timeout_sec: float = 4.0
+    openai_min_confidence: float = 0.65
+    openai_api_base_url: str = "https://api.openai.com/v1"
 
     # אבטחת endpoints של הפורטל (Make / UI נציגה / Meta)
     portal_make_secret: str = ""
@@ -116,6 +132,10 @@ class AgentSettings:
         return bool(self.site_api_url and self.site_bot_secret)
 
     @property
+    def openai_classifier_configured(self) -> bool:
+        return bool(self.openai_api_key and self.enable_ai_intent_classifier)
+
+    @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host and (not self.smtp_user or self.smtp_pass))
 
@@ -125,6 +145,26 @@ def _bool_env(name: str, default: bool = False) -> bool:
     if not val:
         return default
     return val in {"1", "true", "yes", "on"}
+
+
+def _int_env(name: str, default: int, *, minimum: int = 1) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def _float_env(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
 
 
 def load_settings_from_env() -> AgentSettings:
@@ -139,11 +179,29 @@ def load_settings_from_env() -> AgentSettings:
         airtable_orders_table=os.getenv("AIRTABLE_ORDERS_TABLE", "tblMA8bZIRPSTy5QG").strip(),
         airtable_customers_table=os.getenv("AIRTABLE_CUSTOMERS_TABLE", "tblCdKc1hY4K4hko7").strip(),
         enable_airtable_note_write=_bool_env("ENABLE_AIRTABLE_NOTE_WRITE", False),
-        enable_airtable_status_write=_bool_env("ENABLE_AIRTABLE_STATUS_WRITE", False),
+        enable_airtable_status_write=_bool_env("ENABLE_AIRTABLE_STATUS_WRITE", True),
+        conversation_inactivity_timeout_minutes=_int_env(
+            "CONVERSATION_INACTIVITY_TIMEOUT_MINUTES", 60, minimum=1
+        ),
+        inactivity_sweep_interval_seconds=_int_env(
+            "INACTIVITY_SWEEP_INTERVAL_SECONDS", 60, minimum=5
+        ),
+        enable_inactivity_sweeper=_bool_env("ENABLE_INACTIVITY_SWEEPER", True),
         site_api_url=os.getenv(
             "ADAR26_SITE_API_URL", "https://adar26.co.il/api/webhooks/ai-bot"
         ).strip(),
         site_bot_secret=os.getenv("WHATSAPP_BOT_SECRET", "").strip(),
+        openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
+        openai_model=(
+            os.getenv("OPENAI_INTENT_MODEL")
+            or os.getenv("OPENAI_MODEL")
+            or "gpt-6-luna"
+        ).strip(),
+        openai_reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "none").strip(),
+        enable_ai_intent_classifier=_bool_env("ENABLE_AI_INTENT_CLASSIFIER", True),
+        openai_classifier_timeout_sec=_float_env("OPENAI_CLASSIFIER_TIMEOUT_SEC", 4.0),
+        openai_min_confidence=_float_env("OPENAI_MIN_CONFIDENCE", 0.65),
+        openai_api_base_url=os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1").strip(),
         portal_make_secret=os.getenv("PORTAL_MAKE_SECRET", os.getenv("WHATSAPP_BOT_SECRET", "")).strip(),
         portal_admin_api_key=os.getenv("PORTAL_AGENT_API_KEY", "").strip(),
         whatsapp_verify_token=os.getenv("WHATSAPP_VERIFY_TOKEN", "").strip(),

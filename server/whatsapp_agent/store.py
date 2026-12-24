@@ -28,7 +28,9 @@ class AgentStore:
                     phone TEXT PRIMARY KEY,
                     customer_name TEXT,
                     customer_number TEXT,
+                    customer_record_id TEXT,
                     mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'human')),
+                    session_status TEXT NOT NULL DEFAULT 'idle' CHECK (session_status IN ('idle', 'auto', 'human')),
                     last_message_at REAL NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS wa_messages (
@@ -52,11 +54,31 @@ class AgentStore:
                 );
                 """
             )
+            # מיגרציה בטוחה עבור מסד נתונים קיים לפני הוספת העמודות החדשות
+            cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(wa_conversations)").fetchall()
+            }
+            if "customer_record_id" not in cols:
+                self._conn.execute("ALTER TABLE wa_conversations ADD COLUMN customer_record_id TEXT")
+            if "session_status" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE wa_conversations ADD COLUMN session_status TEXT NOT NULL DEFAULT 'idle'"
+                )
             self._conn.commit()
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def get_conversation(self, phone: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "FROM wa_conversations WHERE phone = ?",
+                (phone,),
+            ).fetchone()
+            return dict(row) if row else None
 
     def upsert_conversation(
         self,
@@ -64,30 +86,54 @@ class AgentStore:
         *,
         customer_name: str | None = None,
         customer_number: str | None = None,
+        customer_record_id: str | None = None,
         mode: str | None = None,
+        session_status: str | None = None,
+        touch_timestamp: bool = True,
+        now_ts: float | None = None,
     ) -> dict[str, Any]:
-        now = time.time()
+        now = float(now_ts) if now_ts is not None else time.time()
         with self._lock:
             existing = self._conn.execute(
-                "SELECT phone, customer_name, customer_number, mode, last_message_at FROM wa_conversations WHERE phone = ?",
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "FROM wa_conversations WHERE phone = ?",
                 (phone,),
             ).fetchone()
             if not existing:
                 eff_mode = mode if mode in {"auto", "human"} else "auto"
+                if session_status in {"idle", "auto", "human"}:
+                    eff_session = session_status
+                else:
+                    eff_session = "human" if eff_mode == "human" else "idle"
                 self._conn.execute(
-                    "INSERT INTO wa_conversations (phone, customer_name, customer_number, mode, last_message_at) VALUES (?, ?, ?, ?, ?)",
-                    (phone, customer_name, customer_number, eff_mode, now),
+                    "INSERT INTO wa_conversations "
+                    "(phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (phone, customer_name, customer_number, customer_record_id, eff_mode, eff_session, now),
                 )
             else:
                 eff_mode = mode if mode in {"auto", "human"} else existing["mode"]
+                if session_status in {"idle", "auto", "human"}:
+                    eff_session = session_status
+                elif mode == "human":
+                    eff_session = "human"
+                elif mode == "auto" and existing["session_status"] == "human":
+                    eff_session = "auto"
+                else:
+                    eff_session = existing["session_status"]
+                eff_ts = now if touch_timestamp else existing["last_message_at"]
                 self._conn.execute(
-                    "UPDATE wa_conversations SET customer_name = COALESCE(?, customer_name), "
-                    "customer_number = COALESCE(?, customer_number), mode = ?, last_message_at = ? WHERE phone = ?",
-                    (customer_name, customer_number, eff_mode, now, phone),
+                    "UPDATE wa_conversations SET "
+                    "customer_name = COALESCE(?, customer_name), "
+                    "customer_number = COALESCE(?, customer_number), "
+                    "customer_record_id = COALESCE(?, customer_record_id), "
+                    "mode = ?, session_status = ?, last_message_at = ? WHERE phone = ?",
+                    (customer_name, customer_number, customer_record_id, eff_mode, eff_session, eff_ts, phone),
                 )
             self._conn.commit()
             row = self._conn.execute(
-                "SELECT phone, customer_name, customer_number, mode, last_message_at FROM wa_conversations WHERE phone = ?",
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "FROM wa_conversations WHERE phone = ?",
                 (phone,),
             ).fetchone()
             return dict(row)
@@ -98,6 +144,34 @@ class AgentStore:
                 "SELECT mode FROM wa_conversations WHERE phone = ?", (phone,)
             ).fetchone()
             return row["mode"] if row else "auto"
+
+    def list_expired_auto_conversations(
+        self, inactive_seconds: float, *, now_ts: float | None = None
+    ) -> list[dict[str, Any]]:
+        cutoff = (float(now_ts) if now_ts is not None else time.time()) - max(1.0, float(inactive_seconds))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "FROM wa_conversations "
+                "WHERE session_status = 'auto' AND mode = 'auto' AND last_message_at <= ? "
+                "ORDER BY last_message_at ASC LIMIT 200",
+                (cutoff,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def mark_conversation_idle(self, phone: str) -> dict[str, Any] | None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE wa_conversations SET mode = 'auto', session_status = 'idle' WHERE phone = ?",
+                (phone,),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "FROM wa_conversations WHERE phone = ?",
+                (phone,),
+            ).fetchone()
+            return dict(row) if row else None
 
     def log_message(
         self,
@@ -118,7 +192,7 @@ class AgentStore:
     def list_conversations(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT phone, customer_name, customer_number, mode, last_message_at "
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
                 "FROM wa_conversations ORDER BY last_message_at DESC LIMIT ?",
                 (min(200, max(1, limit)),),
             ).fetchall()

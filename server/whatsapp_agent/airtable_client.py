@@ -35,6 +35,7 @@ class PortalCustomer:
     phone: str
     address: str
     city: str
+    chat_status: str = ""
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,7 @@ class AirtablePortalClient:
                 phone=_first_str(f.get("טלפון")),
                 address=_first_str(f.get("כתובת")),
                 city=_first_str(f.get("עיר")),
+                chat_status=_first_str(f.get("סטטוס שיחה")),
             )
             if phones_match(c.phone, phone):
                 key = c.customer_number or c.record_id
@@ -221,11 +223,11 @@ class AirtablePortalClient:
         return orders
 
     
-    def is_human_takeover_active(self, customer_record_id: str) -> bool:
-        """
-        בדיקת מצב השיחה בטבלת לקוחות.
-        רק 'אוטומטי' מאפשר המשך טיפול בבוט.
-        """
+    def get_customer_chat_status(self, customer_record_id: str) -> str:
+        """קריאת השדה `סטטוס שיחה` מרשומת הלקוח ב-Airtable (ריק = אין שיחה פעילה)."""
+        if not self.configured or not customer_record_id:
+            return ""
+
         url = (
             f"https://api.airtable.com/v0/"
             f"{urllib.parse.quote(self.s.airtable_base_id, safe='')}/"
@@ -254,9 +256,16 @@ class AirtablePortalClient:
             "status=", repr(status),
             flush=True
         )
+        return status
 
-        # כל מצב שאינו אוטומטי חוסם מענה של הבוט
-        return status != "אוטומטי"
+    def is_human_takeover_active(self, customer_record_id: str) -> bool:
+        """
+        בדיקת מצב השיחה בטבלת לקוחות.
+        ריק (ברירת מחדל) או 'אוטומטי' מאפשרים טיפול של הבוט;
+        כל ערך אחר (למשל 'נציג') חוסם מענה אוטומטי.
+        """
+        status = self.get_customer_chat_status(customer_record_id)
+        return bool(status) and status != "אוטומטי"
 
     def get_open_delivery_orders(self, customer_number: str) -> list[PortalOrder]:
         """הזמנות פתוחות לשאלת מועד אספקה — ללא 'הועמס' ו-'נשלח ללקוח'."""
@@ -369,3 +378,58 @@ class AirtablePortalClient:
                 return {"ok": 200 <= resp.status < 300, "status": status}
         except urllib.error.HTTPError as e:
             return {"ok": False, "reason": f"airtable_http_{e.code}"}
+
+    def set_customer_conversation_status(
+        self,
+        *,
+        customer_record_id: str,
+        status: str | None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """עדכון או איפוס השדה `סטטוס שיחה` בטבלת הלקוחות (`'אוטומטי'`, `'נציג'`, או ריק/None)."""
+        clean_status = (status or "").strip() or None
+        if clean_status not in {None, "אוטומטי", "נציג"}:
+            return {"ok": False, "reason": "invalid_status"}
+        if not customer_record_id:
+            return {"ok": False, "reason": "missing_customer_record_id"}
+        if dry_run or not self.s.enable_airtable_status_write:
+            return {
+                "ok": False,
+                "reason": "dry_run" if dry_run else "status_write_disabled",
+                "recordId": customer_record_id,
+                "preview": clean_status,
+            }
+        if not self.configured:
+            return {"ok": False, "reason": "airtable_unconfigured"}
+
+        url = (
+            f"https://api.airtable.com/v0/"
+            f"{urllib.parse.quote(self.s.airtable_base_id, safe='')}/"
+            f"{urllib.parse.quote(self.s.airtable_customers_table, safe='')}/"
+            f"{urllib.parse.quote(customer_record_id, safe='')}"
+        )
+        body = json.dumps({"fields": {"סטטוס שיחה": clean_status}}, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.s.airtable_token}",
+                "Content-Type": "application/json",
+            },
+            method="PATCH",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                return {
+                    "ok": 200 <= resp.status < 300,
+                    "recordId": customer_record_id,
+                    "status": clean_status,
+                }
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "recordId": customer_record_id, "reason": f"airtable_http_{e.code}"}
+        except Exception as e:
+            return {
+                "ok": False,
+                "recordId": customer_record_id,
+                "reason": f"airtable_err_{type(e).__name__}",
+            }

@@ -38,9 +38,19 @@ class HumanReplyPayload(BaseModel):
 
 
 class ConversationModePayload(BaseModel):
-    mode: str = Field(pattern="^(auto|human)$")
+    mode: str = Field(pattern="^(auto|human|idle)$")
     airtableOrderRecordId: str | None = None
+    customerRecordId: str | None = None
     customerNumber: str | None = None
+    dryRun: bool = False
+
+
+class ConversationClosePayload(BaseModel):
+    customerRecordId: str | None = None
+    dryRun: bool = False
+
+
+class ExpireInactivePayload(BaseModel):
     dryRun: bool = False
 
 
@@ -58,6 +68,8 @@ def create_whatsapp_agent_router(
 ) -> APIRouter:
     cfg = settings or load_settings_from_env()
     svc = service or WhatsAppAgentService(cfg)
+    if cfg.enable_inactivity_sweeper:
+        svc.start_inactivity_sweeper()
     router = APIRouter(prefix="/api/whatsapp-agent", tags=["whatsapp-agent"])
 
     @router.get("/health")
@@ -67,7 +79,11 @@ def create_whatsapp_agent_router(
             "airtableConfigured": cfg.airtable_configured,
             "noteWriteEnabled": cfg.enable_airtable_note_write,
             "statusWriteEnabled": cfg.enable_airtable_status_write,
+            "inactivityTimeoutMinutes": cfg.conversation_inactivity_timeout_minutes,
+            "inactivitySweeperEnabled": cfg.enable_inactivity_sweeper,
             "siteApiConfigured": cfg.site_api_configured,
+            "aiClassifierConfigured": cfg.openai_classifier_configured,
+            "aiModel": cfg.openai_model,
             "metaSendConfigured": cfg.meta_send_configured,
             "smtpConfigured": cfg.smtp_configured,
             "mssRepConfigured": bool(cfg.whatsapp_mss_rep_phone),
@@ -148,6 +164,16 @@ def create_whatsapp_agent_router(
             "openMssTickets": svc.store.list_open_mss_tickets(),
         }
 
+    @router.post("/conversations/expire-inactive")
+    def expire_inactive(
+        payload: ExpireInactivePayload | None = None,
+        x_api_key: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if not _verify_secret(x_api_key, cfg.portal_admin_api_key):
+            raise HTTPException(status_code=403, detail="Invalid x-api-key")
+        dry = bool(payload.dryRun) if payload else False
+        return svc.expire_inactive_conversations(dry_run=dry)
+
     @router.get("/conversations/{phone}/messages")
     def get_messages(
         phone: str,
@@ -158,6 +184,20 @@ def create_whatsapp_agent_router(
         norm = normalize_israeli_phone(phone).local or phone
         return {"ok": True, "phone": norm, "messages": svc.store.get_messages(norm, 100)}
 
+    @router.post("/conversations/{phone}/close")
+    def close_conversation(
+        phone: str,
+        payload: ConversationClosePayload | None = None,
+        x_api_key: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if not _verify_secret(x_api_key, cfg.portal_admin_api_key):
+            raise HTTPException(status_code=403, detail="Invalid x-api-key")
+        return svc.close_conversation(
+            phone,
+            customer_record_id=payload.customerRecordId if payload else None,
+            dry_run=bool(payload.dryRun) if payload else False,
+        )
+
     @router.post("/conversations/{phone}/mode")
     def set_mode(
         phone: str,
@@ -166,11 +206,29 @@ def create_whatsapp_agent_router(
     ) -> dict[str, Any]:
         if not _verify_secret(x_api_key, cfg.portal_admin_api_key):
             raise HTTPException(status_code=403, detail="Invalid x-api-key")
+        if payload.mode == "idle":
+            return svc.close_conversation(
+                phone,
+                customer_record_id=payload.customerRecordId,
+                dry_run=payload.dryRun,
+            )
         norm = normalize_israeli_phone(phone).local or phone
-        convo = svc.store.upsert_conversation(norm, mode=payload.mode)
+        convo = svc.store.upsert_conversation(
+            norm,
+            customer_record_id=payload.customerRecordId,
+            mode=payload.mode,
+            session_status=payload.mode,
+        )
         airtable_sync = None
-        if payload.airtableOrderRecordId and payload.customerNumber:
-            at_status = "נציג" if payload.mode == "human" else "אוטומטי"
+        at_status = "נציג" if payload.mode == "human" else "אוטומטי"
+        rec_id = payload.customerRecordId or (convo or {}).get("customer_record_id")
+        if rec_id:
+            airtable_sync = svc.airtable.set_customer_conversation_status(
+                customer_record_id=rec_id,
+                status=at_status,
+                dry_run=payload.dryRun,
+            )
+        elif payload.airtableOrderRecordId and payload.customerNumber:
             airtable_sync = svc.airtable.set_conversation_status(
                 record_id=payload.airtableOrderRecordId,
                 customer_number=payload.customerNumber,
@@ -190,7 +248,12 @@ def create_whatsapp_agent_router(
         if not norm.valid:
             raise HTTPException(status_code=400, detail="Invalid phone")
         clean_text = sanitize_outbound_reply(payload.text)
-        svc.store.upsert_conversation(norm.local, mode="human")
+        convo = svc.store.upsert_conversation(norm.local, mode="human", session_status="human")
+        rec_id = (convo or {}).get("customer_record_id")
+        if rec_id:
+            svc.airtable.set_customer_conversation_status(
+                customer_record_id=rec_id, status="נציג", dry_run=payload.dryRun
+            )
         svc.store.log_message(
             phone=norm.local, direction="out", sender="agent", text=clean_text, intent="human_reply"
         )

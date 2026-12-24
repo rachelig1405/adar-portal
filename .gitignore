@@ -9,3 +9,11 @@ __pycache__/
 
 .vscode/
 .DS_Store
+
+# Python virtual environment
+.venv/
+venv/
+
+# WhatsApp chatbot database
+/server/whatsapp_agent.db
+/server/whatsapp_agent.db-*

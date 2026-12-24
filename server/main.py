@@ -59,6 +59,7 @@ import traceback
 #סשין
 from fastapi import Request, Depends
 from starlette.middleware.sessions import SessionMiddleware
+from whatsapp_agent import create_whatsapp_agent_router
 PERSISTENT_STORAGE = Path("/var/data")
 PERSISTENT_STORAGE.mkdir(parents=True, exist_ok=True)
 AIRTABLE_TOKEN = os.getenv("AIRTABLE_TOKEN")
@@ -126,6 +127,7 @@ app.include_router(image_excel_router)
 app.include_router(pallet_check_router)
 
 app.include_router(forecast_locations_router)
+app.include_router(create_whatsapp_agent_router())
 # הפעלת מנהל התור בעת עליית השרת
 @app.on_event("startup")
 def startup_image_excel():

@@ -220,10 +220,43 @@ class AirtablePortalClient:
         orders.sort(key=lambda o: o.delivery_date or "", reverse=True)
         return orders
 
-    def is_human_takeover_active(self, customer_number: str) -> bool:
-        """בודק אם קיימת הזמנה של הלקוח עם `סטטוס שיחה = נציג`."""
-        orders = self.get_orders_for_customer(customer_number, max_records=10)
-        return any(o.conversation_status == "נציג" for o in orders)
+    
+    def is_human_takeover_active(self, customer_record_id: str) -> bool:
+        """
+        בדיקת מצב השיחה בטבלת לקוחות.
+        רק 'אוטומטי' מאפשר המשך טיפול בבוט.
+        """
+        url = (
+            f"https://api.airtable.com/v0/"
+            f"{urllib.parse.quote(self.s.airtable_base_id, safe='')}/"
+            f"{urllib.parse.quote(self.s.airtable_customers_table, safe='')}/"
+            f"{urllib.parse.quote(customer_record_id, safe='')}"
+        )
+
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {self.s.airtable_token}"
+            },
+            method="GET",
+        )
+
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            record = json.loads(resp.read().decode("utf-8"))
+
+        status = _first_str(
+            record.get("fields", {}).get("סטטוס שיחה")
+        )
+
+        print(
+            "CUSTOMER CHAT STATUS:",
+            "customer_record=", customer_record_id,
+            "status=", repr(status),
+            flush=True
+        )
+
+        # כל מצב שאינו אוטומטי חוסם מענה של הבוט
+        return status != "אוטומטי"
 
     def get_open_delivery_orders(self, customer_number: str) -> list[PortalOrder]:
         """הזמנות פתוחות לשאלת מועד אספקה — ללא 'הועמס' ו-'נשלח ללקוח'."""

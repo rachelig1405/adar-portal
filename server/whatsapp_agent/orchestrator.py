@@ -250,7 +250,7 @@ class WhatsAppAgentService:
             }
 
         # כיבוד שדה `סטטוס שיחה = נציג` מתוך Airtable!
-        if self.airtable.is_human_takeover_active(cust.customer_number):
+        if self.airtable.is_human_takeover_active(cust.record_id):
             self.store.upsert_conversation(phone_key, mode="human")
             return {
                 "ok": True,

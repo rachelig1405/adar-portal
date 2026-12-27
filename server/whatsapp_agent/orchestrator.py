@@ -259,30 +259,11 @@ class WhatsAppAgentService:
                 "actions": actions,
             }
 
-        # 3. בדיקת מתג מקומי של הפורטל (`mode = human` -> נציגה מטפלת, הבוט שותק!)
+        # 3. בדיקת מצב השיחה — Airtable משמש כמקור האמת (ואם לא מוגדר/לא נמצא לקוח, משתמשים ב-SQLite המקומי)
         existing_convo = self.store.get_conversation(phone_key)
-        if existing_convo and existing_convo.get("mode") == "human":
-            self.store.upsert_conversation(
-                phone_key, mode="human", session_status="human", now_ts=now_ts
-            )
-            self.store.log_message(
-                phone=phone_key, direction="in", sender="customer", text=raw_text, intent="human_mode"
-            )
-            return {
-                "ok": True,
-                "ignored": True,
-                "reason": "human_takeover_portal",
-                "intent": "human_takeover",
-                "sendReply": False,
-                "reply": None,
-                "media": [],
-                "actions": [],
-            }
-
-        # 3.1 זיהוי לקוח ב-Airtable ובדיקת שדה `סטטוס שיחה` בטבלת הלקוחות
         auth_status: str = "unconfigured"
         auth_cust: Any = None
-        if getattr(self.airtable, "configured", True):
+        if getattr(self.airtable, "configured", False):
             auth_status, auth_cust = self._authenticate_portal(phone_key, touch_timestamp=False)
 
         airtable_chat_status = ""
@@ -309,11 +290,33 @@ class WhatsAppAgentService:
                     "intent": "human_takeover",
                     "sendReply": False,
                     "reply": None,
+                    "sendEmailAlert": False,
+                    "emailAlert": None,
                     "media": [],
                     "actions": [],
                 }
+        elif existing_convo and existing_convo.get("mode") == "human":
+            # גיבוי למתג המקומי של הפורטל כאשר Airtable לא זמין או שהטלפון לא מזוהה ב-Airtable
+            self.store.upsert_conversation(
+                phone_key, mode="human", session_status="human", now_ts=now_ts
+            )
+            self.store.log_message(
+                phone=phone_key, direction="in", sender="customer", text=raw_text, intent="human_mode"
+            )
+            return {
+                "ok": True,
+                "ignored": True,
+                "reason": "human_takeover_portal",
+                "intent": "human_takeover",
+                "sendReply": False,
+                "reply": None,
+                "sendEmailAlert": False,
+                "emailAlert": None,
+                "media": [],
+                "actions": [],
+            }
 
-        # 3.2 זיהוי פתיחת שיחה חדשה (ברירת מחדל ריק ב-Airtable או לאחר חוסר פעילות)
+        # 3.1 זיהוי פתיחת שיחה חדשה (ברירת מחדל ריק ב-Airtable או לאחר חוסר פעילות)
         now = float(now_ts) if now_ts is not None else time.time()
         timeout_sec = max(60.0, float(self.s.conversation_inactivity_timeout_minutes or 60) * 60.0)
         local_expired = bool(
@@ -329,15 +332,6 @@ class WhatsAppAgentService:
                 or local_expired
             )
 
-        # בפתיחת שיחה חדשה מסמנים את `סטטוס שיחה` של הלקוח ב-Airtable כ-"אוטומטי"
-        if auth_status == "matched" and auth_cust is not None and airtable_chat_status != "אוטומטי":
-            status_upd = self.airtable.set_customer_conversation_status(
-                customer_record_id=auth_cust.record_id,
-                status="אוטומטי",
-                dry_run=dry_run,
-            )
-            actions.append({"type": "set_airtable_customer_chat_status", **status_upd})
-
         # בשיחה חדשה לא מעבירים היסטוריה משיחה ישנה כדי שלא תבלבל את מסווג הכוונות
         recent_messages = [] if is_new_session else self.store.get_messages(phone_key, limit=4)
         classification = self.classifier.classify(
@@ -347,6 +341,22 @@ class WhatsAppAgentService:
             recent_messages=recent_messages,
         )
         intent = classification.intent
+
+        # בפתיחת שיחה רגילה מסמנים את `סטטוס שיחה` של הלקוח ב-Airtable כ-"אוטומטי"
+        # (אם זו פנייה שמעבירה מיד לנציג, הטיפול עצמו יסמן ישירות "נציג" בלי PATCH כפול)
+        will_escalate_immediately = intent in {"issue_or_credit", "allocation_number"}
+        if (
+            auth_status == "matched"
+            and auth_cust is not None
+            and airtable_chat_status != "אוטומטי"
+            and not will_escalate_immediately
+        ):
+            status_upd = self.airtable.set_customer_conversation_status(
+                customer_record_id=auth_cust.record_id,
+                status="אוטומטי",
+                dry_run=dry_run,
+            )
+            actions.append({"type": "set_airtable_customer_chat_status", **status_upd})
 
         # רישום הודעה נכנסת ורענון טיימר פעילות השיחה ביומן הפורטל
         self.store.upsert_conversation(
@@ -502,7 +512,38 @@ class WhatsAppAgentService:
         else:
             out["sendEmailAlert"] = False
             out["emailAlert"] = None
+
+        out["escalatedToHuman"] = any(
+            isinstance(a, dict)
+            and a.get("type") == "set_airtable_customer_chat_status"
+            and (a.get("status") == "נציג" or a.get("preview") == "נציג")
+            for a in (out.get("actions") or [])
+        )
         return out
+
+    def _escalate_to_human(
+        self,
+        *,
+        phone_key: str,
+        cust: Any,
+        dry_run: bool,
+    ) -> dict[str, Any]:
+        """מעביר שיחה לטיפול נציג: מעדכן `סטטוס שיחה = נציג` ב-Airtable ונועל ב-SQLite."""
+        upd = self.airtable.set_customer_conversation_status(
+            customer_record_id=cust.record_id,
+            status="נציג",
+            dry_run=dry_run,
+        )
+        if not dry_run:
+            self.store.upsert_conversation(
+                phone_key,
+                customer_name=cust.company_name,
+                customer_number=cust.customer_number,
+                customer_record_id=cust.record_id,
+                mode="human",
+                session_status="human",
+            )
+        return {"type": "set_airtable_customer_chat_status", **upd}
 
     def _authenticate_portal(
         self, phone_key: str, *, touch_timestamp: bool = True
@@ -635,6 +676,9 @@ class WhatsAppAgentService:
                         dry_run=dry_run,
                     )
                     actions.append({"type": "send_office_email", **alert})
+                    actions.append(
+                        self._escalate_to_human(phone_key=phone_key, cust=cust, dry_run=dry_run)
+                    )
                 reply = (
                     f"אישרנו שיש לך הזמנה מתוכננת להיום ({', '.join(order_nums)}). "
                     "פנינו לבירור מועד הגעת הנהג ונעדכן אותך מיד כשנקבל תשובה."
@@ -652,6 +696,9 @@ class WhatsAppAgentService:
                     dry_run=dry_run,
                 )
                 actions.append({"type": "send_office_email", **alert})
+                actions.append(
+                    self._escalate_to_human(phone_key=phone_key, cust=cust, dry_run=dry_run)
+                )
                 reply = "לא מופיעה לנו הזמנה מתוכננת להיום עבורך. העברנו התראה למשרד והם יחזרו אליך בהקדם."
 
         elif intent == "delivery_date":
@@ -779,6 +826,9 @@ class WhatsAppAgentService:
             )
             reply = "קיבלנו את הפנייה והעברנו אותה למשרד לטיפול מסודר. נציג יחזור אליך בהקדם."
 
+        escalate_action = self._escalate_to_human(
+            phone_key=phone_key, cust=cust, dry_run=dry_run
+        )
         reply = sanitize_outbound_reply(f"{reply_prefix}{reply}")
         self.store.log_message(phone=phone_key, direction="out", sender="bot", text=reply, intent=intent)
         return {
@@ -788,5 +838,5 @@ class WhatsAppAgentService:
             "sendReply": True,
             "reply": reply,
             "media": [],
-            "actions": [{"type": "send_office_email", **alert}],
+            "actions": [{"type": "send_office_email", **alert}, escalate_action],
         }

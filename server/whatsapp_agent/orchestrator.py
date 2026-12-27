@@ -454,8 +454,8 @@ class WhatsAppAgentService:
             res["sessionStarted"] = is_new_session
             return self._with_classification_meta(res, classification)
 
-        # 5. דיווח חוסרים / עודפים / זיכויים / הנחות -> אימות + מייל למשרד בלבד
-        if intent in {"issue_or_credit", "allocation_number"}:
+        # 5. בקשה לנציג אנושי / חוסרים / עודפים / זיכויים / הנחות / הקצאה -> מייל למשרד + העברה לנציג
+        if intent in {"human_agent_request", "issue_or_credit", "allocation_number"}:
             res = self._handle_office_alert_intent(
                 phone_key=phone_key,
                 raw_text=raw_text,
@@ -1055,6 +1055,32 @@ class WhatsAppAgentService:
         else:
             status, cust = self._authenticate_portal(phone_key)
         if status != "matched" or cust is None:
+            if intent == "human_agent_request":
+                alert_title = f"הלקוח: לא מזוהה ({phone_key}) מבקש שיחה עם נציג"
+                alert = self.alerter.send_alert(
+                    subject=alert_title,
+                    badge="סוכן וואטסאפ · בקשה לנציג",
+                    title=alert_title,
+                    customer_name="לא מזוהה",
+                    customer_number="",
+                    phone=phone_key,
+                    details=raw_text,
+                    dry_run=dry_run,
+                )
+                self.store.upsert_conversation(phone_key, mode="human", session_status="human")
+                reply = sanitize_outbound_reply(
+                    f"{reply_prefix}כמובן! העברתי את הבקשה שלך למשרד, נציג יחזור אליך בהקדם."
+                )
+                self.store.log_message(phone=phone_key, direction="out", sender="bot", text=reply, intent=intent)
+                return {
+                    "ok": True,
+                    "ignored": False,
+                    "intent": intent,
+                    "sendReply": True,
+                    "reply": reply,
+                    "media": [],
+                    "actions": [{"type": "send_office_email", **alert}],
+                }
             reply = sanitize_outbound_reply(f"{reply_prefix}{self._unverified_reply(status)}")
             self.store.log_message(phone=phone_key, direction="out", sender="bot", text=reply, intent=intent)
             return {
@@ -1067,7 +1093,21 @@ class WhatsAppAgentService:
                 "actions": [],
             }
 
-        if intent == "allocation_number":
+        if intent == "human_agent_request":
+            customer_label = cust.company_name or "לא מזוהה"
+            alert_title = f"הלקוח: {customer_label} מבקש שיחה עם נציג"
+            alert = self.alerter.send_alert(
+                subject=alert_title,
+                badge="סוכן וואטסאפ · בקשה לנציג",
+                title=alert_title,
+                customer_name=cust.company_name,
+                customer_number=cust.customer_number,
+                phone=phone_key,
+                details=raw_text,
+                dry_run=dry_run,
+            )
+            reply = "כמובן! העברתי את הבקשה שלך למשרד, נציג יחזור אליך בהקדם."
+        elif intent == "allocation_number":
             alert = self.alerter.send_alert(
                 subject=f"בקשה למספר הקצאה לחשבונית (וואטסאפ) — {cust.company_name}",
                 badge="סוכן וואטסאפ · מספר הקצאה",

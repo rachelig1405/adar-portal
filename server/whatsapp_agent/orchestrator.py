@@ -389,6 +389,7 @@ class WhatsAppAgentService:
         if intent in {
             "driver_eta",
             "delivery_date",
+            "past_deliveries",
             "pallets_count",
             "delivery_address",
             "delivery_note_reply",
@@ -633,6 +634,17 @@ class WhatsAppAgentService:
                     for o in open_orders[:5]
                 ]
                 reply = "מועדי האספקה להזמנות הפתוחות שלך:\n" + "\n".join(lines)
+
+        elif intent == "past_deliveries":
+            shipped_orders = self.airtable.get_shipped_delivery_orders(cust_num)
+            if not shipped_orders:
+                reply = "לא נמצאו הזמנות קודמות שכבר נשלחו או הועמסו עבורך במערכת."
+            else:
+                lines = [
+                    f"• הזמנה {o.order_number or '—'}: {format_iso_date_he(o.delivery_date)} ({o.status or 'נשלח'})"
+                    for o in shipped_orders[:5]
+                ]
+                reply = "הזמנות אחרונות שנשלחו / הועמסו עבורך:\n" + "\n".join(lines)
 
         elif intent == "pallets_count":
             orders = self.airtable.get_orders_for_customer(cust_num, max_records=20)

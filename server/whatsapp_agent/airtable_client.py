@@ -276,6 +276,15 @@ class AirtablePortalClient:
         filtered.sort(key=lambda o: o.delivery_date or "9999-12-31")
         return filtered
 
+    def get_shipped_delivery_orders(self, customer_number: str) -> list[PortalOrder]:
+        """היסטוריית הזמנות שכבר הועמסו או נשלחו ללקוח (מהחדשה לישנה)."""
+        orders = self.get_orders_for_customer(customer_number, max_records=30)
+        shipped = [
+            o for o in orders if o.status and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
+        ]
+        shipped.sort(key=lambda o: o.delivery_date or "", reverse=True)
+        return shipped
+
     def get_delivery_today(
         self, customer_number: str, today_iso: str | None = None
     ) -> tuple[bool, str, list[PortalOrder]]:

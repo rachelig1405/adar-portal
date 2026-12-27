@@ -673,7 +673,7 @@ class WhatsAppAgentService:
                 upd = self.airtable.update_delivery_note_only(
                     record_id=delivery_ctx.order_record_id,
                     customer_number=cust.customer_number,
-                    new_note_text=f"שעות אספקה: {raw_text}",
+                    new_note_text=raw_text,
                     dry_run=dry_run,
                 )
                 actions.append({"type": "update_airtable_delivery_note", **upd})

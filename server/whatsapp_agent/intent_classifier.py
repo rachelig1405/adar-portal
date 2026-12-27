@@ -1,9 +1,9 @@
-"""מסווג כוונות היברידי מבוסס OpenAI Responses API עם Fallback דטרמיניסטי ל-Regex.
+"""מסווג כוונות היברידי (Google Gemini כברירת מחדל או OpenAI) עם Fallback דטרמיניסטי ל-Regex.
 
 עקרונות עבודה:
 - חוקי מערכת קשיחים (כפתורי תבנית, תגובה לתבנית הערות אספקה) נבדקים לפני כל קריאה ל-AI.
-- המודל (ברירת מחדל: `gpt-6-luna` עם `reasoning.effort = none`) מחזיר JSON קשיח בלבד (Structured Outputs).
-- אין שליחה של פרטי לקוח, מספרי טלפון או נתוני Airtable ל-OpenAI — רק טקסט קצר של ההודעות האחרונות.
+- המודל (ברירת מחדל: `gemini-3.5-flash-lite` עם `thinkingLevel="MINIMAL"`) מחזיר JSON קשיח בלבד.
+- אין שליחה של פרטי לקוח, מספרי טלפון או נתוני Airtable ל-AI — רק טקסט קצר של ההודעות האחרונות.
 - בכל שגיאת רשת, Timeout, חוסר במפתח או רמת ביטחון נמוכה — מתבצעת נפילה אוטומטית ובטוחה ל-Regex.
 - אפס תלויות חיצוניות (משתמש ב-`urllib.request` בלבד, בדומה לשאר הקוד בחבילה).
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -33,7 +34,7 @@ VALID_INTENTS: tuple[str, ...] = (
     "stock_or_eta",
 )
 
-_REASONING_MODEL_PREFIXES: tuple[str, ...] = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+_OPENAI_REASONING_PREFIXES: tuple[str, ...] = ("gpt-5", "gpt-6", "o1", "o3", "o4")
 
 _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבור סוכן הוואטסאפ של חברת אדר שמואל 26 בע"מ (סיטונאות והפצה ללקוחות עסקיים).
 תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-11 הכוונות המותרות.
@@ -57,7 +58,7 @@ _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבו�
 - תן "confidence" ריאלי בין 0.0 ל-1.0. אם ההודעה מעורפלת או לא ברורה, תן confidence נמוך (מתחת ל-0.65).
 """
 
-_JSON_SCHEMA: dict[str, Any] = {
+_OPENAI_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
@@ -75,17 +76,34 @@ _JSON_SCHEMA: dict[str, Any] = {
     "required": ["intent", "confidence", "asks_tomorrow"],
 }
 
+_GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "intent": {
+            "type": "STRING",
+            "enum": list(VALID_INTENTS),
+        },
+        "confidence": {
+            "type": "NUMBER",
+        },
+        "asks_tomorrow": {
+            "type": "BOOLEAN",
+        },
+    },
+    "required": ["intent", "confidence", "asks_tomorrow"],
+}
+
 
 @dataclass(frozen=True)
 class IntentClassification:
     intent: str
-    source: str  # "rule" | "openai" | "regex"
+    source: str  # "rule" | "gemini" | "openai" | "regex"
     confidence: float = 1.0
     asks_tomorrow: bool = False
     fallback_reason: str | None = None
 
 
-def _extract_response_text(data: dict[str, Any]) -> str:
+def _extract_openai_text(data: dict[str, Any]) -> str:
     """חילוץ טקסט הפלט מתשובת OpenAI Responses API."""
     direct = data.get("output_text")
     if isinstance(direct, str) and direct.strip():
@@ -104,15 +122,52 @@ def _extract_response_text(data: dict[str, Any]) -> str:
     return ""
 
 
-class OpenAIIntentClassifier:
+def _extract_gemini_text(data: dict[str, Any]) -> str:
+    """חילוץ טקסט הפלט מתשובת Google Gemini generateContent API (תוך דילוג על חלקי thought)."""
+    for cand in data.get("candidates") or []:
+        if not isinstance(cand, dict):
+            continue
+        content = cand.get("content") or {}
+        for part in content.get("parts") or []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("thought") is True:
+                continue
+            text = part.get("text")
+            if isinstance(text, str) and text.strip():
+                return text.strip()
+    return ""
+
+
+class HybridIntentClassifier:
     def __init__(self, settings: AgentSettings) -> None:
         self.s = settings
 
     @property
-    def configured(self) -> bool:
-        return self.s.openai_classifier_configured
+    def provider(self) -> str:
+        return self.s.active_ai_provider
 
-    def _build_input_messages(
+    @property
+    def configured(self) -> bool:
+        return self.s.ai_classifier_configured
+
+    def _build_gemini_contents(
+        self,
+        text: str,
+        recent_messages: Sequence[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        contents: list[dict[str, Any]] = []
+        if recent_messages:
+            for msg in list(recent_messages)[-4:]:
+                body = str(msg.get("text") or "").strip()[:400]
+                if not body:
+                    continue
+                role = "user" if msg.get("direction") == "in" else "model"
+                contents.append({"role": role, "parts": [{"text": body}]})
+        contents.append({"role": "user", "parts": [{"text": text[:1000]}]})
+        return contents
+
+    def _build_openai_input(
         self,
         text: str,
         recent_messages: Sequence[dict[str, Any]] | None = None,
@@ -128,6 +183,47 @@ class OpenAIIntentClassifier:
         items.append({"role": "user", "content": text[:1000]})
         return items
 
+    def _call_gemini(
+        self,
+        text: str,
+        recent_messages: Sequence[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        model = (self.s.gemini_model or "gemini-3.5-flash-lite").strip()
+        generation_config: dict[str, Any] = {
+            "maxOutputTokens": 256,
+            "responseMimeType": "application/json",
+            "responseSchema": _GEMINI_RESPONSE_SCHEMA,
+        }
+        model_lower = model.lower()
+        thinking_level = (self.s.gemini_thinking_level or "").strip().upper()
+        if model_lower.startswith("gemini-2.5"):
+            generation_config["thinkingConfig"] = {"thinkingBudget": 0}
+        elif thinking_level and model_lower.startswith(("gemini-3", "gemini-4", "gemini-helium")):
+            generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
+
+        payload: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": _SYSTEM_INSTRUCTIONS}]},
+            "contents": self._build_gemini_contents(text, recent_messages),
+            "generationConfig": generation_config,
+        }
+
+        base_url = (
+            self.s.gemini_api_base_url or "https://generativelanguage.googleapis.com/v1beta"
+        ).rstrip("/")
+        url = f"{base_url}/models/{urllib.parse.quote(model, safe='')}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.s.gemini_api_key,
+            },
+            method="POST",
+        )
+        timeout = max(1.0, float(self.s.openai_classifier_timeout_sec or 5.0))
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     def _call_openai(
         self,
         text: str,
@@ -137,7 +233,7 @@ class OpenAIIntentClassifier:
         payload: dict[str, Any] = {
             "model": model,
             "instructions": _SYSTEM_INSTRUCTIONS,
-            "input": self._build_input_messages(text, recent_messages),
+            "input": self._build_openai_input(text, recent_messages),
             "max_output_tokens": 120,
             "store": False,
             "text": {
@@ -145,12 +241,12 @@ class OpenAIIntentClassifier:
                     "type": "json_schema",
                     "name": "whatsapp_intent_classification",
                     "strict": True,
-                    "schema": _JSON_SCHEMA,
+                    "schema": _OPENAI_JSON_SCHEMA,
                 }
             },
         }
         effort = (self.s.openai_reasoning_effort or "").strip().lower()
-        if effort and model.lower().startswith(_REASONING_MODEL_PREFIXES):
+        if effort and model.lower().startswith(_OPENAI_REASONING_PREFIXES):
             payload["reasoning"] = {"effort": effort}
 
         base_url = (self.s.openai_api_base_url or "https://api.openai.com/v1").rstrip("/")
@@ -163,7 +259,7 @@ class OpenAIIntentClassifier:
             },
             method="POST",
         )
-        timeout = max(1.0, float(self.s.openai_classifier_timeout_sec or 4.0))
+        timeout = max(1.0, float(self.s.openai_classifier_timeout_sec or 5.0))
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
@@ -187,8 +283,9 @@ class OpenAIIntentClassifier:
         if not clean:
             return IntentClassification(intent="stock_or_eta", source="rule")
 
-        # 2. אם OpenAI לא מוגדר או כבוי — עבודה מלאה מול Regex
-        if not self.configured:
+        # 2. אם אף ספק AI לא מוגדר או כבוי — עבודה מלאה מול Regex
+        prov = self.provider
+        if prov == "none":
             return IntentClassification(
                 intent=classify_intent_regex(
                     clean,
@@ -197,15 +294,21 @@ class OpenAIIntentClassifier:
                 ),
                 source="regex",
                 asks_tomorrow=asks_tomorrow_regex,
-                fallback_reason="openai_unconfigured",
+                fallback_reason="ai_unconfigured",
             )
 
-        # 3. סיווג מבוסס OpenAI עם Fallback בטוח ל-Regex
+        # 3. סיווג מבוסס Gemini / OpenAI עם Fallback בטוח ל-Regex
         try:
-            raw_resp = self._call_openai(clean, recent_messages=recent_messages)
-            output_text = _extract_response_text(raw_resp)
+            if prov == "gemini":
+                raw_resp = self._call_gemini(clean, recent_messages=recent_messages)
+                output_text = _extract_gemini_text(raw_resp)
+            else:
+                raw_resp = self._call_openai(clean, recent_messages=recent_messages)
+                output_text = _extract_openai_text(raw_resp)
+
             if not output_text:
-                raise ValueError("empty_openai_output")
+                raise ValueError(f"empty_{prov}_output")
+
             parsed = json.loads(output_text)
             intent = str(parsed.get("intent") or "").strip()
             confidence = float(parsed.get("confidence", 0.0))
@@ -230,14 +333,20 @@ class OpenAIIntentClassifier:
 
             return IntentClassification(
                 intent=intent,
-                source="openai",
+                source=prov,
                 confidence=confidence,
                 asks_tomorrow=asks_tomorrow,
             )
         except urllib.error.HTTPError as e:
-            reason = f"openai_http_{e.code}"
+            reason = f"{prov}_http_{e.code}"
+            try:
+                err_snippet = e.read().decode("utf-8", errors="ignore")[:300]
+            except Exception:
+                err_snippet = ""
+            print(f"AI CLASSIFIER ERROR ({reason}): {err_snippet}", flush=True)
         except Exception as e:
-            reason = f"openai_err_{type(e).__name__}"
+            reason = f"{prov}_err_{type(e).__name__}"
+            print(f"AI CLASSIFIER ERROR ({reason}): {e}", flush=True)
 
         return IntentClassification(
             intent=classify_intent_regex(
@@ -250,3 +359,7 @@ class OpenAIIntentClassifier:
             asks_tomorrow=asks_tomorrow_regex,
             fallback_reason=reason,
         )
+
+
+# שמירה על תאימות לאחור לשם המחלקה הקודם
+OpenAIIntentClassifier = HybridIntentClassifier

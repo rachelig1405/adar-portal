@@ -30,6 +30,7 @@ DELIVERY_FLOW_INTENTS: frozenset[str] = frozenset(
         "delivery_approval_no",
         "delivery_hours_reply",
         "delivery_reschedule_reply",
+        "delivery_extra_note",
     }
 )
 
@@ -50,12 +51,13 @@ VALID_INTENTS: tuple[str, ...] = (
     "delivery_approval_no",
     "delivery_hours_reply",
     "delivery_reschedule_reply",
+    "delivery_extra_note",
 )
 
 _OPENAI_REASONING_PREFIXES: tuple[str, ...] = ("gpt-5", "gpt-6", "o1", "o3", "o4")
 
 _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבור סוכן הוואטסאפ של חברת אדר שמואל 26 בע"מ (סיטונאות והפצה ללקוחות עסקיים).
-תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-16 הכוונות המותרות.
+תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-17 הכוונות המותרות.
 
 הגדרות הכוונות הרגילות של הסוכן:
 0. "greeting": הלקוח שלח ברכה או פנייה ראשונית בלבד ללא שאלה או בקשה עדיין (למשל "היי", "שלום", "בוקר טוב", "מה נשמע", "היי מיה"). חשוב: אם ההודעה כוללת גם ברכה וגם שאלה/בקשה (למשל "היי, מתי מגיע הנהג?") — אל תבחר "greeting", אלא את הכוונה של השאלה עצמה!
@@ -71,11 +73,12 @@ _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבו�
 10. "order_export_or_price": הלקוח שואל מחיר/עלות של מוצר או מבקש לראות/לייצא את ההזמנות שלו (PDF / אקסל).
 11. "stock_or_eta": שאלות מלאי, זמינות מוצר, צפי הגעת מוצר/מכולה למלאי, תמונת מוצר, או כל שאלה כללית אחרת שמתאימה לטיפול שרת האתר.
 
-הגדרות 4 כוונות תגובה לתבנית אספקה (בחר בהן **רק** אם צוין בהקשר המערכת שיש שלב אספקה ממתין תואם, והודעת הלקוח אכן עונה לו ולא שואלת שאלה רגילה לסוכן!):
+הגדרות 5 כוונות תגובה לתבנית אספקה (בחר בהן **רק** אם צוין בהקשר המערכת שיש שלב אספקה ממתין תואם, והודעת הלקוח אכן עונה לו ולא שואלת שאלה רגילה לסוכן!):
 12. "delivery_approval_yes": הלקוח מאשר במלל חופשי את מועד האספקה המוצע (למשל "כן", "מאושר", "מאשר", "בסדר גמור", "אחלה תודה מאשר") כאשר השלב הממתין הוא "awaiting_approval".
 13. "delivery_approval_no": הלקוח מסרב או לא מאשר את מועד האספקה המוצע (למשל "לא", "לא מתאים", "אי אפשר בשני", "תעבירו ליום אחר") כאשר השלב הממתין הוא "awaiting_approval".
-14. "delivery_hours_reply": הלקוח משיב מהן שעות האספקה הנוחות לו או הערת קבלה (למשל "8:00-12:00", "בין 11 ל-14", "רק אחרי 12 בצהריים", "בבוקר עד 10") כאשר השלב הממתין הוא "awaiting_hours".
+14. "delivery_hours_reply": הלקוח משיב מהן שעות האספקה הנוחות לו או הערת קבלה (למשל "8:00-12:00", "בין 11 ל-14", "אחרי 9", "בבוקר עד 10") כאשר השלב הממתין הוא "awaiting_hours".
 15. "delivery_reschedule_reply": הלקוח משיב לאיזה תאריך או יום חלופי הוא מבקש להעביר את האספקה (למשל "יום רביעי", "30/12", "שבוע הבא", "מחרתיים") כאשר השלב הממתין הוא "awaiting_new_date".
+16. "delivery_extra_note": הלקוח מוסיף הערה נוספת לנהג או לאספקה לאחר שכבר ענה לתבנית (למשל "רק שהנהג יתקשר חצי שעה מראש", "להיכנס מהשער האחורי", "להתקשר לפני שמגיעים", "להשאיר אצל השומר") כאשר השלב הוא "additional_note".
 
 כללים נוספים:
 - אם הלקוח שואל שאלה רגילה (כמו "כמה משטחים זה?", "איפה הנהג?", "מה המחיר?", "יש במלאי?") — גם אם יש שלב אספקה ממתין, בחר את כוונת השאלה הרגילה (לא כוונת תבנית!).
@@ -122,7 +125,7 @@ _GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
 
 @dataclass(frozen=True)
 class DeliveryFlowContext:
-    stage: str  # "awaiting_approval" | "awaiting_hours" | "awaiting_new_date"
+    stage: str  # "awaiting_approval" | "awaiting_hours" | "awaiting_new_date" | "additional_note"
     order_record_id: str
     order_number: str
     delivery_date_he: str
@@ -144,9 +147,11 @@ def _expected_delivery_intents(ctx: DeliveryFlowContext | None) -> frozenset[str
     if ctx.stage == "awaiting_approval":
         return frozenset({"delivery_approval_yes", "delivery_approval_no"})
     if ctx.stage == "awaiting_hours":
-        return frozenset({"delivery_hours_reply"})
+        return frozenset({"delivery_hours_reply", "delivery_extra_note"})
     if ctx.stage == "awaiting_new_date":
-        return frozenset({"delivery_reschedule_reply"})
+        return frozenset({"delivery_reschedule_reply", "delivery_extra_note"})
+    if ctx.stage == "additional_note":
+        return frozenset({"delivery_extra_note", "delivery_hours_reply"})
     return frozenset()
 
 
@@ -155,7 +160,7 @@ def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> st
         return (
             "\n\nהקשר תבנית אספקה נוכחי: אין כרגע שלב תבנית אספקה ממתין. "
             "לכן אסור לבחור באף אחת מהכוונות delivery_approval_yes / delivery_approval_no / "
-            "delivery_hours_reply / delivery_reschedule_reply."
+            "delivery_hours_reply / delivery_reschedule_reply / delivery_extra_note."
         )
     if ctx.stage == "awaiting_approval":
         extra = (
@@ -175,7 +180,7 @@ def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> st
             f"\n\nהקשר תבנית אספקה נוכחי: שלב=awaiting_hours להזמנה {ctx.order_number} "
             f"(תאריך אספקה {ctx.delivery_date_he}). הלקוח אישר את האספקה ונשאל: "
             "'מהן שעות האספקה הנוחות לך? (8:00-12:00 / 9:00-13:00 / 10:00-14:00 או בהודעה)'. "
-            "אם ההודעה מציינת שעות/חלון זמן/הערת קבלה (למשל 'בין 11 ל-14', 'רק אחרי 12', 'בבוקר') — "
+            "אם ההודעה מציינת שעות/חלון זמן/הערת קבלה (למשל 'בין 11 ל-14', 'אחרי 9', 'בבוקר') — "
             "בחר delivery_hours_reply. אם זו שאלה רגילה לסוכן — בחר את כוונת השאלה הרגילה."
         )
     if ctx.stage == "awaiting_new_date":
@@ -185,6 +190,15 @@ def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> st
             "'לאיזה תאריך תרצה?'. אם ההודעה מציינת יום/תאריך חלופי או בקשת דחייה "
             "(למשל 'יום רביעי', '30/12', 'שבוע הבא', 'מחרתיים') — בחר delivery_reschedule_reply. "
             "אם זו שאלה רגילה לסוכן — בחר את כוונת השאלה הרגילה."
+        )
+    if ctx.stage == "additional_note":
+        return (
+            f"\n\nהקשר תבנית אספקה נוכחי: שלב=additional_note להזמנה {ctx.order_number} "
+            f"(תאריך אספקה {ctx.delivery_date_he}). הלקוח כבר ענה על תבנית האספקה והוזנו הערות. "
+            "אם ההודעה הנוכחית היא הערה נוספת לנהג או לאספקה (למשל 'רק שהנהג יתקשר חצי שעה מראש', "
+            "'להיכנס מהשער האחורי', 'להתקשר לפני שמגיעים', 'להשאיר אצל השומר', 'עדכון שעות') — "
+            "בחר delivery_extra_note. אם זו שאלה רגילה לסוכן (מלאי, משטחים, מחיר, זיכוי, מתי הנהג מגיע) — "
+            "בחר את כוונת השאלה הרגילה."
         )
     return ""
 
@@ -230,6 +244,14 @@ def _classify_delivery_flow_regex(text: str, ctx: DeliveryFlowContext | None) ->
             t,
         ):
             return "delivery_reschedule_reply"
+        return None
+
+    if ctx.stage == "additional_note":
+        if re.search(
+            r"(יתקשר|להתקשר|טלפון לפני|חצי שעה מראש|לפני שמגיע|מראש|שער אחורי|כניסה אחורית|מחסן|שומר|להשאיר|לפרוק|דלת|רמפה|מלגזה|הנהג י|שהנהג)",
+            t,
+        ):
+            return "delivery_extra_note"
         return None
 
     return None

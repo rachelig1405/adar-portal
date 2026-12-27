@@ -23,7 +23,12 @@ from .config import (
     EXCLUDED_OPEN_DELIVERY_STATUSES,
     AgentSettings,
 )
-from .phone_utils import normalize_israeli_phone, phones_match, today_israel_iso
+from .phone_utils import (
+    is_past_delivery_date,
+    normalize_israeli_phone,
+    phones_match,
+    today_israel_iso,
+)
 
 
 @dataclass(frozen=True)
@@ -284,10 +289,14 @@ class AirtablePortalClient:
         return bool(status) and status != "אוטומטי"
 
     def get_open_delivery_orders(self, customer_number: str) -> list[PortalOrder]:
-        """הזמנות פתוחות לשאלת מועד אספקה — ללא 'הועמס' ו-'נשלח ללקוח'."""
+        """הזמנות פתוחות לשאלת מועד אספקה — ללא 'הועמס', 'נשלח ללקוח' והזמנות שתאריך האספקה שלהן כבר עבר."""
         orders = self.get_orders_for_customer(customer_number, max_records=30)
+        today = today_israel_iso()
         filtered = [
-            o for o in orders if not o.status or o.status not in EXCLUDED_OPEN_DELIVERY_STATUSES
+            o
+            for o in orders
+            if (not o.status or o.status not in EXCLUDED_OPEN_DELIVERY_STATUSES)
+            and not is_past_delivery_date(o.delivery_date, today)
         ]
         filtered.sort(key=lambda o: o.delivery_date or "9999-12-31")
         return filtered

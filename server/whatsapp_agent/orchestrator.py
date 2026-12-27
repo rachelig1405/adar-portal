@@ -8,7 +8,11 @@ import time
 from typing import Any
 
 from .airtable_client import AirtablePortalClient
-from .config import ALLOWED_AIRTABLE_ORDER_READ_FIELDS, AgentSettings
+from .config import (
+    ALLOWED_AIRTABLE_ORDER_READ_FIELDS,
+    EXCLUDED_OPEN_DELIVERY_STATUSES,
+    AgentSettings,
+)
 from .email_alerts import OfficeEmailAlerter
 from .intent_classifier import (
     DELIVERY_FLOW_INTENTS,
@@ -19,6 +23,7 @@ from .intent_classifier import (
 from .phone_utils import (
     format_iso_date_he,
     is_ignored_phone,
+    is_past_delivery_date,
     normalize_israeli_phone,
     phones_match,
     sanitize_outbound_reply,
@@ -638,6 +643,26 @@ class WhatsAppAgentService:
                     delivery_date_he=format_iso_date_he(o.delivery_date),
                     has_active_agent_chat=has_active_agent_chat,
                 )
+
+        # שלב 3: בצפי = 1, כבר אושר/נדחה וכבר הוזנה הערה -> מאפשר הוספת הערה נוספת לנהג (למשל "יתקשר חצי שעה מראש")
+        for o in ordered:
+            approval = str(getattr(o, "delivery_approval", "") or "").strip()
+            notes = str(getattr(o, "delivery_notes", "") or "").strip()
+            if approval in {"כן", "לא"} and notes:
+                print(
+                    "DELIVERY FLOW CONTEXT:",
+                    f"customer={customer_number}",
+                    f"order={o.order_number}",
+                    "stage=additional_note",
+                    flush=True,
+                )
+                return DeliveryFlowContext(
+                    stage="additional_note",
+                    order_record_id=o.record_id,
+                    order_number=o.order_number or "—",
+                    delivery_date_he=format_iso_date_he(o.delivery_date),
+                    has_active_agent_chat=has_active_agent_chat,
+                )
         return None
 
     def _handle_delivery_flow_intent(
@@ -666,6 +691,20 @@ class WhatsAppAgentService:
             flow_value = raw_text
             # Make ממשיך את מסלול הכפתור 'לא' (מעדכן Airtable ושולח "לאיזה תאריך תרצה?")
             reply = None
+        elif intent == "delivery_extra_note" or (
+            intent == "delivery_hours_reply" and delivery_ctx.stage == "additional_note"
+        ):
+            flow_action = "additional_note"
+            flow_value = raw_text
+            if self.s.enable_airtable_note_write:
+                upd = self.airtable.update_delivery_note_only(
+                    record_id=delivery_ctx.order_record_id,
+                    customer_number=cust.customer_number,
+                    new_note_text=raw_text,
+                    dry_run=dry_run,
+                )
+                actions.append({"type": "update_airtable_delivery_note", **upd})
+            reply = "תודה! הערת האספקה הנוספת שלך עודכנה במערכת."
         elif intent == "delivery_hours_reply":
             flow_action = "delivery_hours"
             flow_value = raw_text
@@ -894,9 +933,14 @@ class WhatsAppAgentService:
                 reply = "לא מופיעה לנו הזמנה מתוכננת להיום עבורך. העברנו התראה למשרד והם יחזרו אליך בהקדם."
 
         elif intent == "delivery_date":
-            open_orders = self.airtable.get_open_delivery_orders(cust_num)
+            today = today_israel_iso()
+            open_orders = [
+                o
+                for o in self.airtable.get_open_delivery_orders(cust_num)
+                if not is_past_delivery_date(o.delivery_date, today)
+            ]
             if not open_orders:
-                reply = "אין כרגע הזמנות פתוחות שממתינות לאספקה (לא כולל הזמנות שכבר הועמסו או נשלחו)."
+                reply = "אין כרגע הזמנות פתוחות שממתינות לאספקה (לא כולל הזמנות שכבר הועמסו, נשלחו או שתאריך האספקה שלהן עבר)."
             else:
                 lines = [
                     f"• הזמנה {o.order_number or '—'}: תאריך אספקה {format_iso_date_he(o.delivery_date)}"
@@ -916,22 +960,41 @@ class WhatsAppAgentService:
                 reply = "הזמנות אחרונות שנשלחו עבורך:\n" + "\n".join(lines)
 
         elif intent == "pallets_count":
-            orders = self.airtable.get_orders_for_customer(cust_num, max_records=20)
+            orders = self.airtable.get_orders_for_customer(cust_num, max_records=30)
             asks_tomorrow_eff = asks_tomorrow or ("מחר" in raw_text)
+            today = today_israel_iso()
             tmr = tomorrow_israel_iso()
-            selected = [o for o in orders if o.delivery_date == tmr] if asks_tomorrow_eff else orders[:3]
+            upcoming_orders = [
+                o
+                for o in orders
+                if not is_past_delivery_date(o.delivery_date, today)
+                and not (
+                    not o.delivery_date
+                    and o.status
+                    and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
+                )
+            ]
+            upcoming_orders.sort(key=lambda o: o.delivery_date or "9999-12-31")
+            selected = (
+                [o for o in upcoming_orders if o.delivery_date == tmr]
+                if asks_tomorrow_eff
+                else upcoming_orders[:5]
+            )
             if not selected:
                 reply = (
                     f"לא מופיעה כרגע הזמנה לאספקה מחר ({format_iso_date_he(tmr)})."
                     if asks_tomorrow_eff
-                    else "לא נמצאו הזמנות פעילות עבורך כרגע."
+                    else "לא נמצאו כרגע הזמנות פעילות להיום או לימים הקרובים עבורך."
                 )
             else:
                 lines = []
                 for o in selected:
+                    date_suffix = (
+                        f" ({format_iso_date_he(o.delivery_date)})" if o.delivery_date else ""
+                    )
                     if o.pallets_count is None:
                         lines.append(
-                            f"• הזמנה {o.order_number or '—'}: עדיין בהכנה — טרם הוזנה כמות משטחים סופית."
+                            f"• הזמנה {o.order_number or '—'}{date_suffix}: עדיין בהכנה — טרם הוזנה כמות משטחים סופית."
                         )
                     else:
                         lines.append(
@@ -940,11 +1003,23 @@ class WhatsAppAgentService:
                 reply = "\n".join(lines)
 
         else:  # delivery_address
-            orders = self.airtable.get_orders_for_customer(cust_num, max_records=10)
-            if not orders:
-                reply = "לא נמצאה הזמנה פעילה בפורטל עבורך כרגע."
+            orders = self.airtable.get_orders_for_customer(cust_num, max_records=30)
+            today = today_israel_iso()
+            upcoming_orders = [
+                o
+                for o in orders
+                if not is_past_delivery_date(o.delivery_date, today)
+                and not (
+                    not o.delivery_date
+                    and o.status
+                    and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
+                )
+            ]
+            upcoming_orders.sort(key=lambda o: o.delivery_date or "9999-12-31")
+            if not upcoming_orders:
+                reply = "לא נמצאה כרגע הזמנה פעילה להיום או לימים הקרובים בפורטל עבורך."
             else:
-                target = orders[0]
+                target = upcoming_orders[0]
                 addr = ", ".join(p for p in (target.address, target.city) if p)
                 reply = (
                     f"כתובת המשלוח להזמנה {target.order_number or '—'}: {addr}"

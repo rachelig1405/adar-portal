@@ -88,6 +88,18 @@ def format_iso_date_he(iso: str | None) -> str:
     return f"{m.group(3)}/{m.group(2)}/{m.group(1)}"
 
 
+def is_past_delivery_date(
+    delivery_date: str | None, today_iso: str | None = None
+) -> bool:
+    """מחזיר True רק אם להזמנה יש תאריך אספקה תקין שכבר עבר (קטן מהיום בשעון ישראל)."""
+    clean = str(delivery_date or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", clean):
+        return False
+    today = today_iso or today_israel_iso()
+    return clean < today
+
+
+
 def classify_intent(
     text: str,
     *,

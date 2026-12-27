@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -354,8 +355,16 @@ class HybridIntentClassifier:
             method="POST",
         )
         timeout = max(1.0, float(self.s.openai_classifier_timeout_sec or 5.0))
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code in {500, 503} and attempt == 0:
+                    time.sleep(0.4)
+                    continue
+                raise
+        raise RuntimeError("gemini_retry_exhausted")
 
     def _call_openai(
         self,

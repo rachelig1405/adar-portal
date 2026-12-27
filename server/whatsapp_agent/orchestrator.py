@@ -564,26 +564,34 @@ class WhatsAppAgentService:
         has_active_agent_chat: bool,
         context_order_record_id: str | None = None,
     ) -> DeliveryFlowContext | None:
-        """מזהה לפי Airtable אם ללקוח יש הזמנה פתוחה שממתינה כרגע לתגובה לתבנית אספקה."""
-        if not customer_number or not hasattr(self.airtable, "get_open_delivery_orders"):
+        """מזהה לפי Airtable אם ללקוח יש הזמנה עם `בצפי = 1` שממתינה לתגובה לתבנית אספקה."""
+        if not customer_number or not hasattr(self.airtable, "get_orders_for_customer"):
             return None
         try:
-            open_orders = self.airtable.get_open_delivery_orders(customer_number)
+            all_orders = self.airtable.get_orders_for_customer(customer_number, max_records=30)
         except Exception:
             return None
-        if not open_orders:
+        forecast_orders = [o for o in all_orders if bool(getattr(o, "in_forecast", False))]
+        if not forecast_orders:
             return None
 
         # אם הגיע מזהה הזמנה ספציפי מ-Make — נותנים לו עדיפות
-        ordered = list(open_orders)
+        ordered = list(forecast_orders)
         if context_order_record_id:
             ordered.sort(key=lambda o: 0 if o.record_id == context_order_record_id else 1)
 
-        # שלב 2א (ודאות גבוהה): אישור אספקה = "כן" ו-הערות אספקה ריק -> ממתין לשעות אספקה
+        # שלב 2א: בצפי = 1, אישור אספקה = "כן" ו-הערות אספקה ריק -> ממתין לשעות אספקה
         for o in ordered:
             approval = str(getattr(o, "delivery_approval", "") or "").strip()
             notes = str(getattr(o, "delivery_notes", "") or "").strip()
             if approval == "כן" and not notes:
+                print(
+                    "DELIVERY FLOW CONTEXT:",
+                    f"customer={customer_number}",
+                    f"order={o.order_number}",
+                    "stage=awaiting_hours",
+                    flush=True,
+                )
                 return DeliveryFlowContext(
                     stage="awaiting_hours",
                     order_record_id=o.record_id,
@@ -592,11 +600,18 @@ class WhatsAppAgentService:
                     has_active_agent_chat=has_active_agent_chat,
                 )
 
-        # שלב 2ב (ודאות גבוהה): אישור אספקה = "לא" ו-הערות אספקה ריק -> ממתין לתאריך חלופי
+        # שלב 2ב: בצפי = 1, אישור אספקה = "לא" ו-הערות אספקה ריק -> ממתין לתאריך חלופי
         for o in ordered:
             approval = str(getattr(o, "delivery_approval", "") or "").strip()
             notes = str(getattr(o, "delivery_notes", "") or "").strip()
             if approval == "לא" and not notes:
+                print(
+                    "DELIVERY FLOW CONTEXT:",
+                    f"customer={customer_number}",
+                    f"order={o.order_number}",
+                    "stage=awaiting_new_date",
+                    flush=True,
+                )
                 return DeliveryFlowContext(
                     stage="awaiting_new_date",
                     order_record_id=o.record_id,
@@ -605,17 +620,22 @@ class WhatsAppAgentService:
                     has_active_agent_chat=has_active_agent_chat,
                 )
 
-        # שלב 1: הזמנה פתוחה עם תאריך אספקה מהיום והלאה ו-אישור אספקה ריק -> ממתין לאישור כן/לא
-        today = today_israel_iso()
+        # שלב 1: בצפי = 1 ו-אישור אספקה ריק -> ממתין לאישור כן/לא
         for o in ordered:
             approval = str(getattr(o, "delivery_approval", "") or "").strip()
-            d_iso = str(getattr(o, "delivery_date", "") or "").strip()[:10]
-            if not approval and d_iso and d_iso >= today:
+            if not approval:
+                print(
+                    "DELIVERY FLOW CONTEXT:",
+                    f"customer={customer_number}",
+                    f"order={o.order_number}",
+                    "stage=awaiting_approval",
+                    flush=True,
+                )
                 return DeliveryFlowContext(
                     stage="awaiting_approval",
                     order_record_id=o.record_id,
                     order_number=o.order_number or "—",
-                    delivery_date_he=format_iso_date_he(d_iso),
+                    delivery_date_he=format_iso_date_he(o.delivery_date),
                     has_active_agent_chat=has_active_agent_chat,
                 )
         return None

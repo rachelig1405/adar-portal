@@ -50,6 +50,7 @@ class PortalOrder:
     delivery_notes: str | None
     delivery_approval: str | None
     conversation_status: str | None
+    in_forecast: bool = False
 
 
 def escape_formula_string(value: str) -> str:
@@ -79,6 +80,20 @@ def _num_or_none(val: Any) -> float | None:
         return int(n) if n.is_integer() else n
     except (TypeError, ValueError):
         return None
+
+
+def _is_in_forecast(val: Any) -> bool:
+    """מזהה אם שדה `בצפי` ב-Airtable שווה 1 (תומך במספר, נוסחה, טקסט או Checkbox)."""
+    if val is None:
+        return False
+    if isinstance(val, list):
+        return any(_is_in_forecast(x) for x in val)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val == 1
+    s = str(val).strip().lower()
+    return s in {"1", "1.0", "true", "כן"}
 
 
 class AirtablePortalClient:
@@ -216,6 +231,7 @@ class AirtablePortalClient:
                     delivery_notes=_first_str(f.get("הערות אספקה")) or None,
                     delivery_approval=_first_str(f.get("אישור אספקה")) or None,
                     conversation_status=_first_str(f.get("סטטוס שיחה")) or None,
+                    in_forecast=_is_in_forecast(f.get("בצפי")),
                 )
             )
 

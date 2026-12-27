@@ -10,13 +10,19 @@ from typing import Any
 from .airtable_client import AirtablePortalClient
 from .config import ALLOWED_AIRTABLE_ORDER_READ_FIELDS, AgentSettings
 from .email_alerts import OfficeEmailAlerter
-from .intent_classifier import IntentClassification, OpenAIIntentClassifier
+from .intent_classifier import (
+    DELIVERY_FLOW_INTENTS,
+    DeliveryFlowContext,
+    IntentClassification,
+    OpenAIIntentClassifier,
+)
 from .phone_utils import (
     format_iso_date_he,
     is_ignored_phone,
     normalize_israeli_phone,
     phones_match,
     sanitize_outbound_reply,
+    today_israel_iso,
     tomorrow_israel_iso,
 )
 from .site_api_client import SiteApiClient
@@ -332,6 +338,15 @@ class WhatsAppAgentService:
                 or local_expired
             )
 
+        # 3.2 בדיקת הקשר לתבניות אישור האספקה של Make (כן/לא -> שעות אספקה / תאריך חלופי)
+        delivery_ctx: DeliveryFlowContext | None = None
+        if auth_status == "matched" and auth_cust is not None:
+            delivery_ctx = self._detect_delivery_flow_context(
+                auth_cust.customer_number,
+                has_active_agent_chat=(not is_new_session),
+                context_order_record_id=context_order_record_id,
+            )
+
         # בשיחה חדשה לא מעבירים היסטוריה משיחה ישנה כדי שלא תבלבל את מסווג הכוונות
         recent_messages = [] if is_new_session else self.store.get_messages(phone_key, limit=4)
         classification = self.classifier.classify(
@@ -339,8 +354,24 @@ class WhatsAppAgentService:
             message_type=message_type,
             is_delivery_note_template_reply=is_delivery_note_template_reply,
             recent_messages=recent_messages,
+            delivery_context=delivery_ctx,
         )
         intent = classification.intent
+
+        # 3.2.1 תגובה במלל חופשי לתבנית האספקה (כן/לא / שעות / תאריך חלופי) — לא פותחים שיחת מיה!
+        if intent in DELIVERY_FLOW_INTENTS and delivery_ctx is not None and auth_cust is not None:
+            self.store.log_message(
+                phone=phone_key, direction="in", sender="customer", text=raw_text, intent=intent
+            )
+            res = self._handle_delivery_flow_intent(
+                phone_key=phone_key,
+                cust=auth_cust,
+                raw_text=raw_text,
+                intent=intent,
+                delivery_ctx=delivery_ctx,
+                dry_run=dry_run,
+            )
+            return self._with_classification_meta(res, classification)
 
         # בפתיחת שיחה רגילה מסמנים את `סטטוס שיחה` של הלקוח ב-Airtable כ-"אוטומטי"
         # (אם זו פנייה שמעבירה מיד לנציג, הטיפול עצמו יסמן ישירות "נציג" בלי PATCH כפול)
@@ -519,7 +550,148 @@ class WhatsAppAgentService:
             and (a.get("status") == "נציג" or a.get("preview") == "נציג")
             for a in (out.get("actions") or [])
         )
+        out.setdefault("isDeliveryTemplateReply", False)
+        out.setdefault("deliveryFlowAction", None)
+        out.setdefault("deliveryFlowOrderRecordId", None)
+        out.setdefault("deliveryFlowOrderNumber", None)
+        out.setdefault("deliveryFlowValue", None)
         return out
+
+    def _detect_delivery_flow_context(
+        self,
+        customer_number: str,
+        *,
+        has_active_agent_chat: bool,
+        context_order_record_id: str | None = None,
+    ) -> DeliveryFlowContext | None:
+        """מזהה לפי Airtable אם ללקוח יש הזמנה פתוחה שממתינה כרגע לתגובה לתבנית אספקה."""
+        if not customer_number or not hasattr(self.airtable, "get_open_delivery_orders"):
+            return None
+        try:
+            open_orders = self.airtable.get_open_delivery_orders(customer_number)
+        except Exception:
+            return None
+        if not open_orders:
+            return None
+
+        # אם הגיע מזהה הזמנה ספציפי מ-Make — נותנים לו עדיפות
+        ordered = list(open_orders)
+        if context_order_record_id:
+            ordered.sort(key=lambda o: 0 if o.record_id == context_order_record_id else 1)
+
+        # שלב 2א (ודאות גבוהה): אישור אספקה = "כן" ו-הערות אספקה ריק -> ממתין לשעות אספקה
+        for o in ordered:
+            approval = str(getattr(o, "delivery_approval", "") or "").strip()
+            notes = str(getattr(o, "delivery_notes", "") or "").strip()
+            if approval == "כן" and not notes:
+                return DeliveryFlowContext(
+                    stage="awaiting_hours",
+                    order_record_id=o.record_id,
+                    order_number=o.order_number or "—",
+                    delivery_date_he=format_iso_date_he(o.delivery_date),
+                    has_active_agent_chat=has_active_agent_chat,
+                )
+
+        # שלב 2ב (ודאות גבוהה): אישור אספקה = "לא" ו-הערות אספקה ריק -> ממתין לתאריך חלופי
+        for o in ordered:
+            approval = str(getattr(o, "delivery_approval", "") or "").strip()
+            notes = str(getattr(o, "delivery_notes", "") or "").strip()
+            if approval == "לא" and not notes:
+                return DeliveryFlowContext(
+                    stage="awaiting_new_date",
+                    order_record_id=o.record_id,
+                    order_number=o.order_number or "—",
+                    delivery_date_he=format_iso_date_he(o.delivery_date),
+                    has_active_agent_chat=has_active_agent_chat,
+                )
+
+        # שלב 1: הזמנה פתוחה עם תאריך אספקה מהיום והלאה ו-אישור אספקה ריק -> ממתין לאישור כן/לא
+        today = today_israel_iso()
+        for o in ordered:
+            approval = str(getattr(o, "delivery_approval", "") or "").strip()
+            d_iso = str(getattr(o, "delivery_date", "") or "").strip()[:10]
+            if not approval and d_iso and d_iso >= today:
+                return DeliveryFlowContext(
+                    stage="awaiting_approval",
+                    order_record_id=o.record_id,
+                    order_number=o.order_number or "—",
+                    delivery_date_he=format_iso_date_he(d_iso),
+                    has_active_agent_chat=has_active_agent_chat,
+                )
+        return None
+
+    def _handle_delivery_flow_intent(
+        self,
+        *,
+        phone_key: str,
+        cust: Any,
+        raw_text: str,
+        intent: str,
+        delivery_ctx: DeliveryFlowContext,
+        dry_run: bool,
+    ) -> dict[str, Any]:
+        """טיפול בתגובה במלל חופשי לתבנית האספקה — ללא פתיחת שיחת מיה ועם שדות מוכנים ל-Make."""
+        actions: list[dict[str, Any]] = []
+        reply: str | None = None
+        flow_action: str
+        flow_value: str
+
+        if intent == "delivery_approval_yes":
+            flow_action = "approval_yes"
+            flow_value = "כן"
+            # Make ממשיך את מסלול הכפתור 'כן' (מעדכן Airtable ושולח את תבנית השעות)
+            reply = None
+        elif intent == "delivery_approval_no":
+            flow_action = "approval_no"
+            flow_value = raw_text
+            # Make ממשיך את מסלול הכפתור 'לא' (מעדכן Airtable ושולח "לאיזה תאריך תרצה?")
+            reply = None
+        elif intent == "delivery_hours_reply":
+            flow_action = "delivery_hours"
+            flow_value = raw_text
+            if self.s.enable_airtable_note_write:
+                upd = self.airtable.update_delivery_note_only(
+                    record_id=delivery_ctx.order_record_id,
+                    customer_number=cust.customer_number,
+                    new_note_text=f"שעות אספקה: {raw_text}",
+                    dry_run=dry_run,
+                )
+                actions.append({"type": "update_airtable_delivery_note", **upd})
+            reply = "תודה! שעות האספקה שציינת נקלטו ועודכנו בהזמנה."
+        else:  # delivery_reschedule_reply
+            flow_action = "reschedule_date"
+            flow_value = raw_text
+            if self.s.enable_airtable_note_write:
+                upd = self.airtable.update_delivery_note_only(
+                    record_id=delivery_ctx.order_record_id,
+                    customer_number=cust.customer_number,
+                    new_note_text=f"תאריך אספקה מבוקש: {raw_text}",
+                    dry_run=dry_run,
+                )
+                actions.append({"type": "update_airtable_delivery_note", **upd})
+            reply = "תודה! בקשת שינוי תאריך האספקה שלך נקלטה ותטופל בהקדם."
+
+        clean_reply = sanitize_outbound_reply(reply) if reply else ""
+        if clean_reply:
+            self.store.log_message(
+                phone=phone_key, direction="out", sender="bot", text=clean_reply, intent=intent
+            )
+
+        return {
+            "ok": True,
+            "ignored": False,
+            "intent": intent,
+            "sessionStarted": False,
+            "isDeliveryTemplateReply": True,
+            "deliveryFlowAction": flow_action,
+            "deliveryFlowOrderRecordId": delivery_ctx.order_record_id,
+            "deliveryFlowOrderNumber": delivery_ctx.order_number,
+            "deliveryFlowValue": flow_value,
+            "sendReply": bool(clean_reply),
+            "reply": clean_reply or None,
+            "media": [],
+            "actions": actions,
+        }
 
     def _escalate_to_human(
         self,

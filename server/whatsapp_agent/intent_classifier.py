@@ -1,9 +1,11 @@
 """מסווג כוונות היברידי (Google Gemini כברירת מחדל או OpenAI) עם Fallback דטרמיניסטי ל-Regex.
 
 עקרונות עבודה:
-- חוקי מערכת קשיחים (כפתורי תבנית, תגובה לתבנית הערות אספקה) נבדקים לפני כל קריאה ל-AI.
+- חוקי מערכת קשיחים (כפתורי תבנית, תגובה מפורשת לתבנית הערות אספקה) נבדקים לפני כל קריאה ל-AI.
 - המודל (ברירת מחדל: `gemini-3.5-flash-lite` עם `thinkingLevel="MINIMAL"`) מחזיר JSON קשיח בלבד.
-- אין שליחה של פרטי לקוח, מספרי טלפון או נתוני Airtable ל-AI — רק טקסט קצר של ההודעות האחרונות.
+- כאשר יש ללקוח הזמנה פתוחה שממתינה לתגובה לתבנית אספקה (אישור כן/לא, שעות אספקה, או תאריך חלופי),
+  מועבר הקשר קצר ל-AI כדי להפריד במדויק בין תגובה לתבנית לבין שאלה רגילה לסוכן.
+- אין שליחה של פרטי לקוח, מספרי טלפון או נתוני Airtable רגישים ל-AI.
 - בכל שגיאת רשת, Timeout, חוסר במפתח או רמת ביטחון נמוכה — מתבצעת נפילה אוטומטית ובטוחה ל-Regex.
 - אפס תלויות חיצוניות (משתמש ב-`urllib.request` בלבד, בדומה לשאר הקוד בחבילה).
 """
@@ -11,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +22,15 @@ from typing import Any, Sequence
 
 from .config import AgentSettings
 from .phone_utils import classify_intent as classify_intent_regex
+
+DELIVERY_FLOW_INTENTS: frozenset[str] = frozenset(
+    {
+        "delivery_approval_yes",
+        "delivery_approval_no",
+        "delivery_hours_reply",
+        "delivery_reschedule_reply",
+    }
+)
 
 VALID_INTENTS: tuple[str, ...] = (
     "greeting",
@@ -33,14 +45,18 @@ VALID_INTENTS: tuple[str, ...] = (
     "new_order_request",
     "order_export_or_price",
     "stock_or_eta",
+    "delivery_approval_yes",
+    "delivery_approval_no",
+    "delivery_hours_reply",
+    "delivery_reschedule_reply",
 )
 
 _OPENAI_REASONING_PREFIXES: tuple[str, ...] = ("gpt-5", "gpt-6", "o1", "o3", "o4")
 
 _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבור סוכן הוואטסאפ של חברת אדר שמואל 26 בע"מ (סיטונאות והפצה ללקוחות עסקיים).
-תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-12 הכוונות המותרות.
+תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-16 הכוונות המותרות.
 
-הגדרות הכוונות (בחר את המדויקת ביותר):
+הגדרות הכוונות הרגילות של הסוכן:
 0. "greeting": הלקוח שלח ברכה או פנייה ראשונית בלבד ללא שאלה או בקשה עדיין (למשל "היי", "שלום", "בוקר טוב", "מה נשמע", "היי מיה"). חשוב: אם ההודעה כוללת גם ברכה וגם שאלה/בקשה (למשל "היי, מתי מגיע הנהג?") — אל תבחר "greeting", אלא את הכוונה של השאלה עצמה!
 1. "driver_eta": הלקוח שואל איפה הנהג / המשאית / המשלוח של היום, מתי הנהג מגיע היום, או מדווח שהסחורה/המשלוח טרם הגיעו או מתעכבים היום.
 2. "pallets_count": הלקוח שואל כמה משטחים יש בהזמנה או במשלוח שלו (לא שאלה על מחיר של משטחים!).
@@ -54,7 +70,14 @@ _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבו�
 10. "order_export_or_price": הלקוח שואל מחיר/עלות של מוצר או מבקש לראות/לייצא את ההזמנות שלו (PDF / אקסל).
 11. "stock_or_eta": שאלות מלאי, זמינות מוצר, צפי הגעת מוצר/מכולה למלאי, תמונת מוצר, או כל שאלה כללית אחרת שמתאימה לטיפול שרת האתר.
 
+הגדרות 4 כוונות תגובה לתבנית אספקה (בחר בהן **רק** אם צוין בהקשר המערכת שיש שלב אספקה ממתין תואם, והודעת הלקוח אכן עונה לו ולא שואלת שאלה רגילה לסוכן!):
+12. "delivery_approval_yes": הלקוח מאשר במלל חופשי את מועד האספקה המוצע (למשל "כן", "מאושר", "מאשר", "בסדר גמור", "אחלה תודה מאשר") כאשר השלב הממתין הוא "awaiting_approval".
+13. "delivery_approval_no": הלקוח מסרב או לא מאשר את מועד האספקה המוצע (למשל "לא", "לא מתאים", "אי אפשר בשני", "תעבירו ליום אחר") כאשר השלב הממתין הוא "awaiting_approval".
+14. "delivery_hours_reply": הלקוח משיב מהן שעות האספקה הנוחות לו או הערת קבלה (למשל "8:00-12:00", "בין 11 ל-14", "רק אחרי 12 בצהריים", "בבוקר עד 10") כאשר השלב הממתין הוא "awaiting_hours".
+15. "delivery_reschedule_reply": הלקוח משיב לאיזה תאריך או יום חלופי הוא מבקש להעביר את האספקה (למשל "יום רביעי", "30/12", "שבוע הבא", "מחרתיים") כאשר השלב הממתין הוא "awaiting_new_date".
+
 כללים נוספים:
+- אם הלקוח שואל שאלה רגילה (כמו "כמה משטחים זה?", "איפה הנהג?", "מה המחיר?", "יש במלאי?") — גם אם יש שלב אספקה ממתין, בחר את כוונת השאלה הרגילה (לא כוונת תבנית!).
 - השתמש בהקשר של ההודעות הקודמות (אם סופקו) כדי להבין הודעות המשך קצרות כמו "ומחר?", "וכמה משטחים?", "ולאן זה נשלח?".
 - סמן "asks_tomorrow": true רק אם הלקוח מתייחס במפורש לאספקה של מחר (למשל "מחר", "למחר", "ומחר?").
 - תן "confidence" ריאלי בין 0.0 ל-1.0. אם ההודעה מעורפלת או לא ברורה, תן confidence נמוך (מתחת ל-0.65).
@@ -97,12 +120,118 @@ _GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
 
 
 @dataclass(frozen=True)
+class DeliveryFlowContext:
+    stage: str  # "awaiting_approval" | "awaiting_hours" | "awaiting_new_date"
+    order_record_id: str
+    order_number: str
+    delivery_date_he: str
+    has_active_agent_chat: bool = False
+
+
+@dataclass(frozen=True)
 class IntentClassification:
     intent: str
     source: str  # "rule" | "gemini" | "openai" | "regex"
     confidence: float = 1.0
     asks_tomorrow: bool = False
     fallback_reason: str | None = None
+
+
+def _expected_delivery_intents(ctx: DeliveryFlowContext | None) -> frozenset[str]:
+    if not ctx:
+        return frozenset()
+    if ctx.stage == "awaiting_approval":
+        return frozenset({"delivery_approval_yes", "delivery_approval_no"})
+    if ctx.stage == "awaiting_hours":
+        return frozenset({"delivery_hours_reply"})
+    if ctx.stage == "awaiting_new_date":
+        return frozenset({"delivery_reschedule_reply"})
+    return frozenset()
+
+
+def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> str:
+    if not ctx:
+        return (
+            "\n\nהקשר תבנית אספקה נוכחי: אין כרגע שלב תבנית אספקה ממתין. "
+            "לכן אסור לבחור באף אחת מהכוונות delivery_approval_yes / delivery_approval_no / "
+            "delivery_hours_reply / delivery_reschedule_reply."
+        )
+    if ctx.stage == "awaiting_approval":
+        extra = (
+            "שים לב: יש שיחה פעילה כרגע עם מיה — לכן בחר delivery_approval_yes/no רק אם הלקוח "
+            "מתייחס במפורש לאישור או דחיית האספקה (כמו 'מאושר', 'מאשר את האספקה', 'לא מתאים בשני')."
+            if ctx.has_active_agent_chat
+            else "אין כרגע שיחה פעילה עם מיה — לכן גם תשובה קצרה כמו 'כן', 'מאושר', 'לא', 'אי אפשר' היא תגובה לתבנית אישור האספקה."
+        )
+        return (
+            f"\n\nהקשר תבנית אספקה נוכחי: שלב=awaiting_approval להזמנה {ctx.order_number} "
+            f"(תאריך אספקה מוצע {ctx.delivery_date_he}). השאלה שנשלחה בתבנית: 'האם מאושר? כן/לא'. "
+            f"{extra} אם הלקוח שואל שאלה רגילה לסוכן (משטחים, מלאי, מחיר, נהג, חשבונית, זיכוי וכו') — "
+            "בחר את כוונת השאלה הרגילה."
+        )
+    if ctx.stage == "awaiting_hours":
+        return (
+            f"\n\nהקשר תבנית אספקה נוכחי: שלב=awaiting_hours להזמנה {ctx.order_number} "
+            f"(תאריך אספקה {ctx.delivery_date_he}). הלקוח אישר את האספקה ונשאל: "
+            "'מהן שעות האספקה הנוחות לך? (8:00-12:00 / 9:00-13:00 / 10:00-14:00 או בהודעה)'. "
+            "אם ההודעה מציינת שעות/חלון זמן/הערת קבלה (למשל 'בין 11 ל-14', 'רק אחרי 12', 'בבוקר') — "
+            "בחר delivery_hours_reply. אם זו שאלה רגילה לסוכן — בחר את כוונת השאלה הרגילה."
+        )
+    if ctx.stage == "awaiting_new_date":
+        return (
+            f"\n\nהקשר תבנית אספקה נוכחי: שלב=awaiting_new_date להזמנה {ctx.order_number} "
+            f"(תאריך מקורי {ctx.delivery_date_he}). הלקוח השיב 'לא' לאישור האספקה ונשאל: "
+            "'לאיזה תאריך תרצה?'. אם ההודעה מציינת יום/תאריך חלופי או בקשת דחייה "
+            "(למשל 'יום רביעי', '30/12', 'שבוע הבא', 'מחרתיים') — בחר delivery_reschedule_reply. "
+            "אם זו שאלה רגילה לסוכן — בחר את כוונת השאלה הרגילה."
+        )
+    return ""
+
+
+def _classify_delivery_flow_regex(text: str, ctx: DeliveryFlowContext | None) -> str | None:
+    """זיהוי Regex גיבוי לתגובות מלל חופשי לתבנית האספקה (רק כאשר יש הקשר ממתין תואם)."""
+    if not ctx:
+        return None
+    t = (text or "").strip().lower()
+    if not t:
+        return None
+
+    # אם זו שאלה מובהקת לסוכן — לא חוטפים לתבנית האספקה
+    base_intent = classify_intent_regex(t)
+    if base_intent != "stock_or_eta":
+        return None
+
+    clean = re.sub(r"[\s!?.,:;\"'״׳\-–—👍👌✅❌❤️🙏]+", " ", t).strip()
+
+    if ctx.stage == "awaiting_approval":
+        if re.search(r"(מאשר|מאושר|מאשרים|כן מאושר|כן בסדר|סגור תודה)", clean):
+            return "delivery_approval_yes"
+        if re.search(r"(לא מאשר|לא מתאים|אי אפשר|תדחו|תעבירו|דחיית אספקה|לא נוח)", clean):
+            return "delivery_approval_no"
+        if not ctx.has_active_agent_chat:
+            if re.fullmatch(r"(כן|כן תודה|אישור|בסדר|בסדר גמור|סגור|מעולה|מצוין|אוקיי|אוקי|ok|yes)", clean):
+                return "delivery_approval_yes"
+            if re.fullmatch(r"(לא|לא תודה|בטל|לדחות|no)", clean):
+                return "delivery_approval_no"
+        return None
+
+    if ctx.stage == "awaiting_hours":
+        if re.search(
+            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*[-–]\s*\d{1,2}|בין\s*\d{1,2}|משעה\s*\d{1,2}|עד\s*שעה|אחרי\s*\d{1,2}|לפני\s*\d{1,2}|בבוקר|בצהריים|אחה\"?צ|כל שעה|מתי שנוח)",
+            t,
+        ):
+            return "delivery_hours_reply"
+        return None
+
+    if ctx.stage == "awaiting_new_date":
+        if re.search(
+            r"(\d{1,2}[./-]\d{1,2}|יום\s*(ראשון|שני|שלישי|רביעי|חמישי|שישי)|ראשון|שני|שלישי|רביעי|חמישי|שישי|מחר|מחרתיים|שבוע הבא|בעוד\s*\d+|בחודש הבא)",
+            t,
+        ):
+            return "delivery_reschedule_reply"
+        return None
+
+    return None
 
 
 def _extract_openai_text(data: dict[str, Any]) -> str:
@@ -189,6 +318,7 @@ class HybridIntentClassifier:
         self,
         text: str,
         recent_messages: Sequence[dict[str, Any]] | None = None,
+        delivery_context: DeliveryFlowContext | None = None,
     ) -> dict[str, Any]:
         model = (self.s.gemini_model or "gemini-3.5-flash-lite").strip()
         generation_config: dict[str, Any] = {
@@ -203,8 +333,9 @@ class HybridIntentClassifier:
         elif thinking_level and model_lower.startswith(("gemini-3", "gemini-4", "gemini-helium")):
             generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
 
+        instructions = _SYSTEM_INSTRUCTIONS + _format_delivery_context_instructions(delivery_context)
         payload: dict[str, Any] = {
-            "systemInstruction": {"parts": [{"text": _SYSTEM_INSTRUCTIONS}]},
+            "systemInstruction": {"parts": [{"text": instructions}]},
             "contents": self._build_gemini_contents(text, recent_messages),
             "generationConfig": generation_config,
         }
@@ -230,11 +361,13 @@ class HybridIntentClassifier:
         self,
         text: str,
         recent_messages: Sequence[dict[str, Any]] | None = None,
+        delivery_context: DeliveryFlowContext | None = None,
     ) -> dict[str, Any]:
         model = (self.s.openai_model or "gpt-6-luna").strip()
+        instructions = _SYSTEM_INSTRUCTIONS + _format_delivery_context_instructions(delivery_context)
         payload: dict[str, Any] = {
             "model": model,
-            "instructions": _SYSTEM_INSTRUCTIONS,
+            "instructions": instructions,
             "input": self._build_openai_input(text, recent_messages),
             "max_output_tokens": 120,
             "store": False,
@@ -265,6 +398,23 @@ class HybridIntentClassifier:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    def _fallback_regex(
+        self,
+        clean: str,
+        *,
+        message_type: str,
+        is_delivery_note_template_reply: bool,
+        delivery_context: DeliveryFlowContext | None,
+    ) -> str:
+        flow_intent = _classify_delivery_flow_regex(clean, delivery_context)
+        if flow_intent:
+            return flow_intent
+        return classify_intent_regex(
+            clean,
+            message_type=message_type,
+            is_delivery_note_template_reply=is_delivery_note_template_reply,
+        )
+
     def classify(
         self,
         text: str,
@@ -272,6 +422,7 @@ class HybridIntentClassifier:
         message_type: str = "text",
         is_delivery_note_template_reply: bool = False,
         recent_messages: Sequence[dict[str, Any]] | None = None,
+        delivery_context: DeliveryFlowContext | None = None,
     ) -> IntentClassification:
         # 1. חוקים דטרמיניסטיים קשיחים (אפס קריאה ל-AI)
         if message_type in {"button", "interactive"}:
@@ -289,10 +440,11 @@ class HybridIntentClassifier:
         prov = self.provider
         if prov == "none":
             return IntentClassification(
-                intent=classify_intent_regex(
+                intent=self._fallback_regex(
                     clean,
                     message_type=message_type,
                     is_delivery_note_template_reply=is_delivery_note_template_reply,
+                    delivery_context=delivery_context,
                 ),
                 source="regex",
                 asks_tomorrow=asks_tomorrow_regex,
@@ -300,12 +452,21 @@ class HybridIntentClassifier:
             )
 
         # 3. סיווג מבוסס Gemini / OpenAI עם Fallback בטוח ל-Regex
+        allowed_delivery = _expected_delivery_intents(delivery_context)
         try:
             if prov == "gemini":
-                raw_resp = self._call_gemini(clean, recent_messages=recent_messages)
+                raw_resp = self._call_gemini(
+                    clean,
+                    recent_messages=recent_messages,
+                    delivery_context=delivery_context,
+                )
                 output_text = _extract_gemini_text(raw_resp)
             else:
-                raw_resp = self._call_openai(clean, recent_messages=recent_messages)
+                raw_resp = self._call_openai(
+                    clean,
+                    recent_messages=recent_messages,
+                    delivery_context=delivery_context,
+                )
                 output_text = _extract_openai_text(raw_resp)
 
             if not output_text:
@@ -320,12 +481,28 @@ class HybridIntentClassifier:
             if intent not in VALID_INTENTS:
                 raise ValueError(f"invalid_intent:{intent}")
 
-            if confidence < self.s.openai_min_confidence:
+            # הגנה קשיחה: לא מאפשרים כוונת תבנית אם אינה תואמת לשלב הממתין בפועל
+            if intent in DELIVERY_FLOW_INTENTS and intent not in allowed_delivery:
                 return IntentClassification(
-                    intent=classify_intent_regex(
+                    intent=self._fallback_regex(
                         clean,
                         message_type=message_type,
                         is_delivery_note_template_reply=is_delivery_note_template_reply,
+                        delivery_context=delivery_context,
+                    ),
+                    source="regex",
+                    confidence=confidence,
+                    asks_tomorrow=asks_tomorrow,
+                    fallback_reason="delivery_stage_mismatch",
+                )
+
+            if confidence < self.s.openai_min_confidence:
+                return IntentClassification(
+                    intent=self._fallback_regex(
+                        clean,
+                        message_type=message_type,
+                        is_delivery_note_template_reply=is_delivery_note_template_reply,
+                        delivery_context=delivery_context,
                     ),
                     source="regex",
                     confidence=confidence,
@@ -351,10 +528,11 @@ class HybridIntentClassifier:
             print(f"AI CLASSIFIER ERROR ({reason}): {e}", flush=True)
 
         return IntentClassification(
-            intent=classify_intent_regex(
+            intent=self._fallback_regex(
                 clean,
                 message_type=message_type,
                 is_delivery_note_template_reply=is_delivery_note_template_reply,
+                delivery_context=delivery_context,
             ),
             source="regex",
             confidence=0.0,

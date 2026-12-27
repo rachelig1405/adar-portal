@@ -72,7 +72,7 @@ class AgentSettings:
     airtable_base_id: str = "appnBhDHcxBBWPi4t"
     airtable_orders_table: str = "tblMA8bZIRPSTy5QG"
     airtable_customers_table: str = "tblCdKc1hY4K4hko7"
-    enable_airtable_note_write: bool = False
+    enable_airtable_note_write: bool = True
     enable_airtable_status_write: bool = True
 
     # ניהול מחזור חיי שיחה (פתיחה ב-"אוטומטי" ואיפוס לריק לאחר חוסר פעילות)
@@ -223,7 +223,7 @@ def load_settings_from_env() -> AgentSettings:
         airtable_base_id=os.getenv("AIRTABLE_BASE_ID", "appnBhDHcxBBWPi4t").strip(),
         airtable_orders_table=os.getenv("AIRTABLE_ORDERS_TABLE", "tblMA8bZIRPSTy5QG").strip(),
         airtable_customers_table=os.getenv("AIRTABLE_CUSTOMERS_TABLE", "tblCdKc1hY4K4hko7").strip(),
-        enable_airtable_note_write=_bool_env("ENABLE_AIRTABLE_NOTE_WRITE", False),
+        enable_airtable_note_write=_bool_env("ENABLE_AIRTABLE_NOTE_WRITE", True),
         enable_airtable_status_write=_bool_env("ENABLE_AIRTABLE_STATUS_WRITE", True),
         conversation_inactivity_timeout_minutes=_int_env(
             "CONVERSATION_INACTIVITY_TIMEOUT_MINUTES", 60, minimum=1

@@ -344,7 +344,13 @@ class AirtablePortalClient:
                     return {"ok": True, "reason": "updated", "field": field_name, "value": merged}
                 return {"ok": False, "reason": f"airtable_http_{resp.status}"}
         except urllib.error.HTTPError as e:
-            return {"ok": False, "reason": f"airtable_http_{e.code}"}
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="ignore")[:300]
+            except Exception:
+                pass
+            print(f"AIRTABLE NOTE PATCH ERROR ({e.code}): {err_body}", flush=True)
+            return {"ok": False, "reason": f"airtable_http_{e.code}", "detail": err_body}
 
     def set_conversation_status(
         self,
@@ -435,7 +441,18 @@ class AirtablePortalClient:
                     "status": clean_status,
                 }
         except urllib.error.HTTPError as e:
-            return {"ok": False, "recordId": customer_record_id, "reason": f"airtable_http_{e.code}"}
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="ignore")[:300]
+            except Exception:
+                pass
+            print(f"AIRTABLE STATUS PATCH ERROR ({e.code}): {err_body}", flush=True)
+            return {
+                "ok": False,
+                "recordId": customer_record_id,
+                "reason": f"airtable_http_{e.code}",
+                "detail": err_body,
+            }
         except Exception as e:
             return {
                 "ok": False,

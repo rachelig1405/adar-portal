@@ -2,6 +2,7 @@
 
 from .config import AgentSettings, load_settings_from_env
 from .intent_classifier import (
+    DeliveryFlowContext,
     HybridIntentClassifier,
     IntentClassification,
     OpenAIIntentClassifier,
@@ -10,6 +11,7 @@ from .orchestrator import WhatsAppAgentService
 
 __all__ = [
     "AgentSettings",
+    "DeliveryFlowContext",
     "HybridIntentClassifier",
     "IntentClassification",
     "OpenAIIntentClassifier",

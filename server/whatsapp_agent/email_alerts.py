@@ -1,11 +1,13 @@
-"""שליחת התראות מייל RTL בעברית למשרד (office@adar26.co.il) עם escape מלא נגד HTML injection."""
+"""בניית תוכן התראות מייל RTL בעברית למשרד (מוכן לשליחה דרך Make או SMTP ישיר) עם escape מלא נגד HTML injection."""
 
 from __future__ import annotations
 
 import html
 import smtplib
 from datetime import datetime, timedelta, timezone
+from email.header import Header
 from email.mime.text import MIMEText
+from email.utils import formataddr, parseaddr
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -15,6 +17,16 @@ try:
     IL_TZ = ZoneInfo("Asia/Jerusalem")
 except ZoneInfoNotFoundError:
     IL_TZ = timezone(timedelta(hours=2))
+
+
+def _format_from_header(raw_from: str) -> str:
+    """מקודד שם תצוגה בעברית לפי RFC 2047 תוך השארת כתובת המייל נקייה ל-Gmail/SMTP."""
+    name, addr = parseaddr(raw_from or "")
+    if not addr:
+        return raw_from
+    if not name:
+        return addr
+    return formataddr((str(Header(name, "utf-8")), addr))
 
 
 def build_office_alert_html(
@@ -58,6 +70,32 @@ def build_office_alert_html(
     )
 
 
+def build_office_alert_text(
+    *,
+    badge: str,
+    title: str,
+    customer_name: str | None,
+    customer_number: str | None,
+    phone: str,
+    details: str,
+    extra_rows: list[tuple[str, str]] | None = None,
+) -> str:
+    now_il = datetime.now(IL_TZ).strftime("%d/%m/%Y %H:%M:%S")
+    lines = [
+        f"[{badge}] {title}",
+        f"לקוח: {customer_name or 'לא מזוהה'}",
+        f"מספר לקוח: {customer_number or '—'}",
+        f"טלפון: {phone}",
+        f"מועד פנייה: {now_il}",
+    ]
+    for k, v in extra_rows or []:
+        lines.append(f"{k}: {v}")
+    lines.append("")
+    lines.append("תוכן ההודעה:")
+    lines.append(details)
+    return "\n".join(lines)
+
+
 class OfficeEmailAlerter:
     def __init__(self, settings: AgentSettings) -> None:
         self.s = settings
@@ -84,17 +122,40 @@ class OfficeEmailAlerter:
             details=details,
             extra_rows=extra_rows,
         )
+        body_text = build_office_alert_text(
+            badge=badge,
+            title=title,
+            customer_name=customer_name,
+            customer_number=customer_number,
+            phone=phone,
+            details=details,
+            extra_rows=extra_rows,
+        )
+        base_payload: dict[str, Any] = {
+            "to": self.s.office_alert_email,
+            "subject": subject,
+            "html": body_html,
+            "text": body_text,
+            "badge": badge,
+            "title": title,
+            "customerName": customer_name or "לא מזוהה",
+            "customerNumber": customer_number or "",
+            "phone": phone,
+            "details": details,
+        }
+
         if dry_run or not self.s.smtp_configured:
             return {
+                **base_payload,
                 "executed": False,
-                "to": self.s.office_alert_email,
-                "subject": subject,
-                "reason": "dry_run" if dry_run else "smtp_unconfigured",
+                "sentByServer": False,
+                "dryRun": bool(dry_run),
+                "reason": "dry_run" if dry_run else "delegate_to_make",
             }
 
         msg = MIMEText(body_html, "html", "utf-8")
-        msg["Subject"] = subject
-        msg["From"] = self.s.smtp_from
+        msg["Subject"] = str(Header(subject, "utf-8"))
+        msg["From"] = _format_from_header(self.s.smtp_from)
         msg["To"] = self.s.office_alert_email
 
         try:
@@ -109,11 +170,12 @@ class OfficeEmailAlerter:
                     if self.s.smtp_user:
                         srv.login(self.s.smtp_user, self.s.smtp_pass)
                     srv.send_message(msg)
-            return {"executed": True, "to": self.s.office_alert_email, "subject": subject}
+            return {**base_payload, "executed": True, "sentByServer": True, "dryRun": False}
         except Exception as e:
             return {
+                **base_payload,
                 "executed": False,
-                "to": self.s.office_alert_email,
-                "subject": subject,
+                "sentByServer": False,
+                "dryRun": False,
                 "reason": f"smtp_error_{type(e).__name__}",
             }

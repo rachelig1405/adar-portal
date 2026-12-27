@@ -472,6 +472,36 @@ class WhatsAppAgentService:
         out["intentConfidence"] = round(classification.confidence, 3)
         if classification.fallback_reason:
             out["intentFallbackReason"] = classification.fallback_reason
+
+        # חילוץ התראת מייל (אם קיימת) לשדה עליון נקי עבור Make
+        email_action = next(
+            (
+                a
+                for a in (out.get("actions") or [])
+                if isinstance(a, dict) and a.get("type") == "send_office_email"
+            ),
+            None,
+        )
+        if email_action:
+            sent_by_server = bool(email_action.get("sentByServer") or email_action.get("executed"))
+            is_dry = bool(email_action.get("dryRun"))
+            out["sendEmailAlert"] = (not is_dry) and (not sent_by_server)
+            out["emailAlert"] = {
+                "to": email_action.get("to") or "",
+                "subject": email_action.get("subject") or "",
+                "html": email_action.get("html") or "",
+                "text": email_action.get("text") or "",
+                "badge": email_action.get("badge") or "",
+                "title": email_action.get("title") or "",
+                "customerName": email_action.get("customerName") or "",
+                "customerNumber": email_action.get("customerNumber") or "",
+                "phone": email_action.get("phone") or "",
+                "details": email_action.get("details") or "",
+                "sentByServer": sent_by_server,
+            }
+        else:
+            out["sendEmailAlert"] = False
+            out["emailAlert"] = None
         return out
 
     def _authenticate_portal(
@@ -641,7 +671,7 @@ class WhatsAppAgentService:
                 reply = "לא נמצאו הזמנות קודמות שכבר נשלחו או הועמסו עבורך במערכת."
             else:
                 lines = [
-                    f"• הזמנה {o.order_number or '—'}: {format_iso_date_he(o.delivery_date)} "
+                    f"• הזמנה {o.order_number or '—'}: {format_iso_date_he(o.delivery_date)}"
                     for o in shipped_orders[:5]
                 ]
                 reply = "הזמנות אחרונות שנשלחו עבורך:\n" + "\n".join(lines)

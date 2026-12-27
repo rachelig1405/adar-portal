@@ -88,7 +88,7 @@ class FakeAlerter:
 
     def send_alert(self, **kwargs):
         self.alerts.append(kwargs)
-        return {"executed": False, "to": "office@adar26.co.il", "subject": kwargs["subject"]}
+        return {"executed": False, "to": "adarshmuel26@gmail.com", "subject": kwargs["subject"]}
 
 
 class FakeSender:

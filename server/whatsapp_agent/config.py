@@ -108,12 +108,12 @@ class AgentSettings:
     whatsapp_mss_rep_phone: str = ""
 
     # התראות מייל למשרד
-    office_alert_email: str = "office@adar26.co.il"
+    office_alert_email: str = "adarshmuel26@gmail.com"
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_pass: str = ""
-    smtp_from: str = "אדר שמואל 26 בע״מ - משרד <office@adar26.co.il>"
+    smtp_from: str = "אדר שמואל 26 בע״מ - משרד <adarshmuel26@gmail.com>"
 
     # אחסון שיחות ופניות מ.ס.ש
     sqlite_db_path: str = "whatsapp_agent.db"
@@ -267,13 +267,13 @@ def load_settings_from_env() -> AgentSettings:
         whatsapp_cloud_token=os.getenv("WHATSAPP_CLOUD_TOKEN", "").strip(),
         whatsapp_phone_id=os.getenv("WHATSAPP_PHONE_ID", "").strip(),
         whatsapp_mss_rep_phone=os.getenv("WHATSAPP_MSS_REP_PHONE", "").strip(),
-        office_alert_email=os.getenv("WHATSAPP_OFFICE_ALERT_EMAIL", "office@adar26.co.il").strip(),
+        office_alert_email=os.getenv("WHATSAPP_OFFICE_ALERT_EMAIL", "adarshmuel26@gmail.com").strip(),
         smtp_host=os.getenv("SMTP_HOST", "").strip(),
         smtp_port=port,
         smtp_user=os.getenv("SMTP_USER", "").strip(),
         smtp_pass=(os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip(),
         smtp_from=os.getenv(
-            "EMAIL_FROM", "אדר שמואל 26 בע״מ - משרד <office@adar26.co.il>"
+            "EMAIL_FROM", "אדר שמואל 26 בע״מ - משרד <adarshmuel26@gmail.com>"
         ).strip(),
         sqlite_db_path=os.getenv("WHATSAPP_AGENT_DB_PATH", "whatsapp_agent.db").strip(),
         extra_ignored_phones=extra,

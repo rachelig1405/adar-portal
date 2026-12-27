@@ -677,7 +677,7 @@ class WhatsAppAgentService:
                     dry_run=dry_run,
                 )
                 actions.append({"type": "update_airtable_delivery_note", **upd})
-            reply = "תודה! שעות האספקה שציינת נקלטו ועודכנו בהזמנה."
+            reply = "תודה! שעות האספקה שציינת נקלטו ועודכנו במערכת."
         else:  # delivery_reschedule_reply
             flow_action = "reschedule_date"
             flow_value = raw_text

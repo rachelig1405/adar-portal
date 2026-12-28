@@ -24,6 +24,7 @@ from .phone_utils import (
     format_iso_date_he,
     is_ignored_phone,
     is_past_delivery_date,
+    is_pure_thanks,
     normalize_israeli_phone,
     phones_match,
     sanitize_outbound_reply,
@@ -141,6 +142,9 @@ class WhatsAppAgentService:
             airtable_res: dict[str, Any] | None = None
             if rec_id and getattr(self.airtable, "configured", False):
                 current_status = self.airtable.get_customer_chat_status(rec_id)
+                if current_status is None:
+                    # שגיאת תקשורת מול Airtable — מדלגים למחזור הבא כדי לא לדרוס סטטוס 'נציג'
+                    continue
                 if current_status and current_status != "אוטומטי":
                     # נציג השתלט על השיחה ב-Airtable — לא מאפסים!
                     self.store.upsert_conversation(
@@ -189,34 +193,70 @@ class WhatsAppAgentService:
         norm = normalize_israeli_phone(from_phone)
         phone_key = norm.local or str(from_phone).strip()
         raw_text = str(text or "").strip()[:2000]
+        msg_type = str(message_type or "text").strip().lower()
+        clean_image_url = str(image_url or "").strip() or None
         actions: list[dict[str, Any]] = []
         media: list[dict[str, Any]] = []
 
         # 0. רשימת התעלמות מוחלטת — אפס תגובה ואפס גישה ל-DB
         if is_ignored_phone(from_phone, self.s.extra_ignored_phones):
-            return {
-                "ok": True,
-                "ignored": True,
-                "reason": "ignored_phone",
-                "intent": "ignored_phone",
-                "sendReply": False,
-                "reply": None,
-                "media": [],
-                "actions": [],
-            }
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": True,
+                    "reason": "ignored_phone",
+                    "intent": "ignored_phone",
+                    "sendReply": False,
+                    "reply": None,
+                    "media": [],
+                    "actions": [],
+                }
+            )
 
         # 1. לחיצות כפתורי תבנית — Make כבר מעדכן Airtable, אסור להפריע
-        if message_type in {"button", "interactive"}:
-            return {
-                "ok": True,
-                "ignored": True,
-                "reason": "template_button_handled_by_make",
-                "intent": "template_button_passthrough",
-                "sendReply": False,
-                "reply": None,
-                "media": [],
-                "actions": [],
-            }
+        if msg_type in {"button", "interactive"}:
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": True,
+                    "reason": "template_button_handled_by_make",
+                    "intent": "template_button_passthrough",
+                    "sendReply": False,
+                    "reply": None,
+                    "media": [],
+                    "actions": [],
+                }
+            )
+
+        # 1.1 ריאקציות (👍) ומדבקות ללא טקסט — מתעלמים בשקט כדי לא להעיר את הבוט
+        if msg_type in {"reaction", "sticker"} and not raw_text:
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": True,
+                    "reason": f"ignored_{msg_type}",
+                    "intent": f"ignored_{msg_type}",
+                    "sendReply": False,
+                    "reply": None,
+                    "media": [],
+                    "actions": [],
+                }
+            )
+
+        # 1.2 הודעה ריקה לגמרי (ללא טקסט, ללא תמונה ולא קולית)
+        if not raw_text and not clean_image_url and msg_type != "audio":
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": True,
+                    "reason": "empty_message",
+                    "intent": "empty_message",
+                    "sendReply": False,
+                    "reply": None,
+                    "media": [],
+                    "actions": [],
+                }
+            )
 
         # 2. תשובת נציג מ.ס.ש (1-על-1) -> העברת עדכון חזרה ללקוח
         if self.s.whatsapp_mss_rep_phone and phones_match(
@@ -225,16 +265,18 @@ class WhatsAppAgentService:
             m = re.search(r"\b(M\d{4,})\b", raw_text, flags=re.IGNORECASE)
             ticket = self.store.resolve_open_mss_ticket(m.group(1) if m else None)
             if not ticket:
-                return {
-                    "ok": True,
-                    "ignored": False,
-                    "reason": "no_open_mss_ticket",
-                    "intent": "mss_rep_reply",
-                    "sendReply": True,
-                    "reply": "לא נמצאה פנייה פתוחה להעברה. אנא ציין מספר פנייה (לדוגמה M0001).",
-                    "media": [],
-                    "actions": [],
-                }
+                return self._normalize_response_fields(
+                    {
+                        "ok": True,
+                        "ignored": False,
+                        "reason": "no_open_mss_ticket",
+                        "intent": "mss_rep_reply",
+                        "sendReply": True,
+                        "reply": "לא נמצאה פנייה פתוחה להעברה. אנא ציין מספר פנייה (לדוגמה M0001).",
+                        "media": [],
+                        "actions": [],
+                    }
+                )
             clean_customer_msg = sanitize_outbound_reply(
                 f"עדכון לגבי הגעת הנהג להיום ({ticket['order_numbers']}):\n{raw_text}"
             )
@@ -260,15 +302,17 @@ class WhatsAppAgentService:
                     "text": clean_customer_msg,
                 }
             )
-            return {
-                "ok": True,
-                "ignored": False,
-                "intent": "mss_rep_reply",
-                "sendReply": True,
-                "reply": f"העדכון התקבל והועבר ללקוח {ticket['customer_name']} ({ticket['ticket_id']}).",
-                "media": [],
-                "actions": actions,
-            }
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": False,
+                    "intent": "mss_rep_reply",
+                    "sendReply": True,
+                    "reply": f"העדכון התקבל והועבר ללקוח {ticket['customer_name']} ({ticket['ticket_id']}).",
+                    "media": [],
+                    "actions": actions,
+                }
+            )
 
         # 3. בדיקת מצב השיחה — Airtable משמש כמקור האמת (ואם לא מוגדר/לא נמצא לקוח, משתמשים ב-SQLite המקומי)
         existing_convo = self.store.get_conversation(phone_key)
@@ -294,18 +338,18 @@ class WhatsAppAgentService:
                 self.store.log_message(
                     phone=phone_key, direction="in", sender="customer", text=raw_text, intent="human_mode"
                 )
-                return {
-                    "ok": True,
-                    "ignored": True,
-                    "reason": "human_takeover_airtable",
-                    "intent": "human_takeover",
-                    "sendReply": False,
-                    "reply": None,
-                    "sendEmailAlert": False,
-                    "emailAlert": None,
-                    "media": [],
-                    "actions": [],
-                }
+                return self._normalize_response_fields(
+                    {
+                        "ok": True,
+                        "ignored": True,
+                        "reason": "human_takeover_airtable",
+                        "intent": "human_takeover",
+                        "sendReply": False,
+                        "reply": None,
+                        "media": [],
+                        "actions": [],
+                    }
+                )
         elif existing_convo and existing_convo.get("mode") == "human":
             # גיבוי למתג המקומי של הפורטל כאשר Airtable לא זמין או שהטלפון לא מזוהה ב-Airtable
             self.store.upsert_conversation(
@@ -314,18 +358,40 @@ class WhatsAppAgentService:
             self.store.log_message(
                 phone=phone_key, direction="in", sender="customer", text=raw_text, intent="human_mode"
             )
-            return {
-                "ok": True,
-                "ignored": True,
-                "reason": "human_takeover_portal",
-                "intent": "human_takeover",
-                "sendReply": False,
-                "reply": None,
-                "sendEmailAlert": False,
-                "emailAlert": None,
-                "media": [],
-                "actions": [],
-            }
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": True,
+                    "reason": "human_takeover_portal",
+                    "intent": "human_takeover",
+                    "sendReply": False,
+                    "reply": None,
+                    "media": [],
+                    "actions": [],
+                }
+            )
+
+        # 3.0 הודעה קולית שהגיעה ללא תמלול טקסט — תשובה מנומסת בלי לפנות לאתר עם טקסט ריק
+        if msg_type == "audio" and not raw_text:
+            audio_reply = "היי, כרגע לא הצלחתי לפענח את ההודעה הקולית — אפשר לכתוב לי בקצרה במה אוכל לעזור?"
+            self.store.log_message(
+                phone=phone_key, direction="in", sender="customer", text="[הודעה קולית ללא תמלול]", intent="audio_untranscribed"
+            )
+            self.store.log_message(
+                phone=phone_key, direction="out", sender="bot", text=audio_reply, intent="audio_untranscribed"
+            )
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": False,
+                    "reason": "audio_untranscribed",
+                    "intent": "audio_untranscribed",
+                    "sendReply": True,
+                    "reply": audio_reply,
+                    "media": [],
+                    "actions": [],
+                }
+            )
 
         # 3.1 זיהוי פתיחת שיחה חדשה (ברירת מחדל ריק ב-Airtable או לאחר חוסר פעילות)
         now = float(now_ts) if now_ts is not None else time.time()
@@ -352,11 +418,37 @@ class WhatsAppAgentService:
                 context_order_record_id=context_order_record_id,
             )
 
+        # 3.2.0 הודעת תודה/פרידה בלבד (למשל "תודה רבה", "מעולה תודה") — לא כותבים ל-הערות אספקה ולא שולחים לחיפוש באתר!
+        if (
+            not is_delivery_note_template_reply
+            and is_pure_thanks(raw_text)
+            and (delivery_ctx is None or delivery_ctx.stage != "awaiting_approval")
+        ):
+            thanks_reply = "בשמחה! אם תצטרך משהו נוסף אני כאן."
+            self.store.log_message(
+                phone=phone_key, direction="in", sender="customer", text=raw_text, intent="closing_thanks"
+            )
+            self.store.log_message(
+                phone=phone_key, direction="out", sender="bot", text=thanks_reply, intent="closing_thanks"
+            )
+            return self._normalize_response_fields(
+                {
+                    "ok": True,
+                    "ignored": False,
+                    "intent": "closing_thanks",
+                    "sessionStarted": False,
+                    "sendReply": True,
+                    "reply": thanks_reply,
+                    "media": [],
+                    "actions": [],
+                }
+            )
+
         # בשיחה חדשה לא מעבירים היסטוריה משיחה ישנה כדי שלא תבלבל את מסווג הכוונות
         recent_messages = [] if is_new_session else self.store.get_messages(phone_key, limit=4)
         classification = self.classifier.classify(
             raw_text,
-            message_type=message_type,
+            message_type=msg_type,
             is_delivery_note_template_reply=is_delivery_note_template_reply,
             recent_messages=recent_messages,
             delivery_context=delivery_ctx,
@@ -380,7 +472,11 @@ class WhatsAppAgentService:
 
         # בפתיחת שיחה רגילה מסמנים את `סטטוס שיחה` של הלקוח ב-Airtable כ-"אוטומטי"
         # (אם זו פנייה שמעבירה מיד לנציג, הטיפול עצמו יסמן ישירות "נציג" בלי PATCH כפול)
-        will_escalate_immediately = intent in {"issue_or_credit", "allocation_number"}
+        will_escalate_immediately = intent in {
+            "human_agent_request",
+            "issue_or_credit",
+            "allocation_number",
+        }
         if (
             auth_status == "matched"
             and auth_cust is not None
@@ -496,31 +592,27 @@ class WhatsAppAgentService:
             self.store.log_message(
                 phone=phone_key, direction="out", sender="bot", text=reply, intent=intent
             )
+        site_payload: dict[str, Any] = {
+            "ok": True,
+            "ignored": False,
+            "intent": intent,
+            "sessionStarted": is_new_session,
+            "sendReply": bool(reply),
+            "reply": reply or None,
+            "media": media,
+            "actions": actions,
+        }
+        if not site_res.get("ok") and site_res.get("reason"):
+            site_payload["siteApiReason"] = site_res.get("reason")
         return self._with_classification_meta(
-            {
-                "ok": True,
-                "ignored": False,
-                "intent": intent,
-                "sessionStarted": is_new_session,
-                "sendReply": bool(reply),
-                "reply": reply or None,
-                "media": media,
-                "actions": actions,
-            },
+            site_payload,
             classification,
         )
 
     @staticmethod
-    def _with_classification_meta(
-        res: dict[str, Any], classification: IntentClassification
-    ) -> dict[str, Any]:
+    def _normalize_response_fields(res: dict[str, Any]) -> dict[str, Any]:
+        """מבטיח שכל תשובה ל-Make תמיד מכילה את אותם שדות עליונים קבועים."""
         out = dict(res)
-        out["intentSource"] = classification.source
-        out["intentConfidence"] = round(classification.confidence, 3)
-        if classification.fallback_reason:
-            out["intentFallbackReason"] = classification.fallback_reason
-
-        # חילוץ התראת מייל (אם קיימת) לשדה עליון נקי עבור Make
         email_action = next(
             (
                 a
@@ -547,20 +639,32 @@ class WhatsAppAgentService:
                 "sentByServer": sent_by_server,
             }
         else:
-            out["sendEmailAlert"] = False
-            out["emailAlert"] = None
+            out.setdefault("sendEmailAlert", False)
+            out.setdefault("emailAlert", None)
 
-        out["escalatedToHuman"] = any(
+        out["escalatedToHuman"] = bool(out.get("escalatedToHuman")) or any(
             isinstance(a, dict)
             and a.get("type") == "set_airtable_customer_chat_status"
             and (a.get("status") == "נציג" or a.get("preview") == "נציג")
             for a in (out.get("actions") or [])
         )
+        out.setdefault("sessionStarted", False)
         out.setdefault("isDeliveryTemplateReply", False)
         out.setdefault("deliveryFlowAction", None)
         out.setdefault("deliveryFlowOrderRecordId", None)
         out.setdefault("deliveryFlowOrderNumber", None)
         out.setdefault("deliveryFlowValue", None)
+        return out
+
+    @classmethod
+    def _with_classification_meta(
+        cls, res: dict[str, Any], classification: IntentClassification
+    ) -> dict[str, Any]:
+        out = cls._normalize_response_fields(res)
+        out["intentSource"] = classification.source
+        out["intentConfidence"] = round(classification.confidence, 3)
+        if classification.fallback_reason:
+            out["intentFallbackReason"] = classification.fallback_reason
         return out
 
     def _detect_delivery_flow_context(
@@ -780,7 +884,11 @@ class WhatsAppAgentService:
     def _authenticate_portal(
         self, phone_key: str, *, touch_timestamp: bool = True
     ) -> tuple[str, Any]:
-        status, data = self.airtable.find_customer_by_phone(phone_key)
+        try:
+            status, data = self.airtable.find_customer_by_phone(phone_key)
+        except Exception as e:
+            print(f"AIRTABLE AUTH ERROR ({type(e).__name__}): {e}", flush=True)
+            return ("error", None)
         if status == "matched" and data is not None:
             self.store.upsert_conversation(
                 phone_key,
@@ -792,6 +900,8 @@ class WhatsAppAgentService:
         return status, data
 
     def _unverified_reply(self, status: str) -> str:
+        if status == "error":
+            return "יש כרגע עומס רגעי במערכת — נא לנסות שוב בעוד רגע."
         if status == "ambiguous":
             return "זיהינו את מספר הטלפון בכמה כרטיסי לקוח. אנא ציין את שם החנות/הסניף ומספר הלקוח."
         return "לא הצלחנו לאמת את מספר הטלפון במערכת. מטעמי פרטיות אנא פנה מהמספר שרשום בכרטיס הלקוח או פנה למשרד."
@@ -842,191 +952,195 @@ class WhatsAppAgentService:
         actions: list[dict[str, Any]] = []
         cust_num = cust.customer_number
 
-        if intent == "delivery_note_reply":
-            orders = self.airtable.get_orders_for_customer(cust_num, max_records=10)
-            target_id = context_order_record_id or (orders[0].record_id if orders else "")
-            if not target_id:
-                reply = "תודה על התגובה — לא נמצאה הזמנה פעילה לעדכון, העברנו למשרד."
-            else:
-                upd = self.airtable.update_delivery_note_only(
-                    record_id=target_id,
-                    customer_number=cust_num,
-                    new_note_text=raw_text,
-                    dry_run=dry_run,
-                )
-                actions.append({"type": "update_airtable_delivery_note", **upd})
-                reply = (
-                    "תודה! הערת האספקה שלך עודכנה בהזמנה."
-                    if upd.get("ok")
-                    else "תודה! הערת האספקה נקלטה ותטופל על ידי המשרד."
-                )
-
-        elif intent == "driver_eta":
-            has_today, today_iso, today_orders = self.airtable.get_delivery_today(cust_num)
-            if has_today:
-                order_nums = [o.order_number for o in today_orders if o.order_number]
-                ticket_id = self.store.create_mss_ticket(
-                    customer_phone=phone_key,
-                    customer_name=cust.company_name,
-                    customer_number=cust_num,
-                    order_numbers=order_nums,
-                )
-                if self.s.whatsapp_mss_rep_phone:
-                    msg_to_mss = (
-                        f"[{ticket_id}] שלום מ.ס.ש, הלקוח {cust.company_name} (מס׳ {cust_num}) "
-                        f"שואל מתי הנהג מגיע היום עבור הזמנה {', '.join(order_nums)}. "
-                        f"השב עם {ticket_id} וזמן הגעה."
-                    )
-                    send_res = self.sender.send_text(
-                        normalize_israeli_phone(self.s.whatsapp_mss_rep_phone).canonical,
-                        msg_to_mss,
+        try:
+            if intent == "delivery_note_reply":
+                orders = self.airtable.get_orders_for_customer(cust_num, max_records=10)
+                target_id = context_order_record_id or (orders[0].record_id if orders else "")
+                if not target_id:
+                    reply = "תודה על התגובה — לא נמצאה הזמנה פעילה לעדכון, העברנו למשרד."
+                else:
+                    upd = self.airtable.update_delivery_note_only(
+                        record_id=target_id,
+                        customer_number=cust_num,
+                        new_note_text=raw_text,
                         dry_run=dry_run,
                     )
-                    actions.append(
-                        {
-                            "type": "send_mss_inquiry",
-                            "ticketId": ticket_id,
-                            "target": self.s.whatsapp_mss_rep_phone,
-                            "executed": bool(send_res.get("ok")),
-                            "text": msg_to_mss,
-                        }
+                    actions.append({"type": "update_airtable_delivery_note", **upd})
+                    reply = (
+                        "תודה! הערת האספקה שלך עודכנה במערכת."
+                        if upd.get("ok")
+                        else "תודה! הערת האספקה נקלטה ותטופל על ידי המשרד."
+                    )
+
+            elif intent == "driver_eta":
+                has_today, today_iso, today_orders = self.airtable.get_delivery_today(cust_num)
+                if has_today:
+                    order_nums = [o.order_number for o in today_orders if o.order_number]
+                    ticket_id = self.store.create_mss_ticket(
+                        customer_phone=phone_key,
+                        customer_name=cust.company_name,
+                        customer_number=cust_num,
+                        order_numbers=order_nums,
+                    )
+                    if self.s.whatsapp_mss_rep_phone:
+                        msg_to_mss = (
+                            f"[{ticket_id}] שלום מ.ס.ש, הלקוח {cust.company_name} (מס׳ {cust_num}) "
+                            f"שואל מתי הנהג מגיע היום עבור הזמנה {', '.join(order_nums)}. "
+                            f"השב עם {ticket_id} וזמן הגעה."
+                        )
+                        send_res = self.sender.send_text(
+                            normalize_israeli_phone(self.s.whatsapp_mss_rep_phone).canonical,
+                            msg_to_mss,
+                            dry_run=dry_run,
+                        )
+                        actions.append(
+                            {
+                                "type": "send_mss_inquiry",
+                                "ticketId": ticket_id,
+                                "target": self.s.whatsapp_mss_rep_phone,
+                                "executed": bool(send_res.get("ok")),
+                                "text": msg_to_mss,
+                            }
+                        )
+                    else:
+                        alert = self.alerter.send_alert(
+                            subject=f"בירור הגעת נהג (מ.ס.ש) — {cust.company_name}",
+                            badge="סוכן וואטסאפ · מ.ס.ש",
+                            title="ללקוח יש הזמנה להיום — נא לברר מול מ.ס.ש מתי הנהג מגיע",
+                            customer_name=cust.company_name,
+                            customer_number=cust_num,
+                            phone=phone_key,
+                            details=raw_text,
+                            extra_rows=[
+                                ("תאריך אספקה", today_iso),
+                                ("הזמנות להיום", ", ".join(order_nums) or "—"),
+                                ("מספר פנייה", ticket_id),
+                            ],
+                            dry_run=dry_run,
+                        )
+                        actions.append({"type": "send_office_email", **alert})
+                        actions.append(
+                            self._escalate_to_human(phone_key=phone_key, cust=cust, dry_run=dry_run)
+                        )
+                    reply = (
+                        f"אישרנו שיש לך הזמנה מתוכננת להיום ({', '.join(order_nums)}). "
+                        "פנינו לבירור מועד הגעת הנהג ונעדכן אותך מיד כשנקבל תשובה."
                     )
                 else:
                     alert = self.alerter.send_alert(
-                        subject=f"בירור הגעת נהג (מ.ס.ש) — {cust.company_name}",
-                        badge="סוכן וואטסאפ · מ.ס.ש",
-                        title="ללקוח יש הזמנה להיום — נא לברר מול מ.ס.ש מתי הנהג מגיע",
+                        subject=f"פנייה על נהג ללא הזמנה להיום ({today_iso}) — {cust.company_name}",
+                        badge="סוכן וואטסאפ · מיקום נהג",
+                        title="לקוח שואל איפה הנהג / לא קיבל סחורה — אין הזמנה להיום בפורטל",
                         customer_name=cust.company_name,
                         customer_number=cust_num,
                         phone=phone_key,
                         details=raw_text,
-                        extra_rows=[
-                            ("תאריך אספקה", today_iso),
-                            ("הזמנות להיום", ", ".join(order_nums) or "—"),
-                            ("מספר פנייה", ticket_id),
-                        ],
+                        extra_rows=[("תאריך שנבדק", today_iso)],
                         dry_run=dry_run,
                     )
                     actions.append({"type": "send_office_email", **alert})
                     actions.append(
                         self._escalate_to_human(phone_key=phone_key, cust=cust, dry_run=dry_run)
                     )
-                reply = (
-                    f"אישרנו שיש לך הזמנה מתוכננת להיום ({', '.join(order_nums)}). "
-                    "פנינו לבירור מועד הגעת הנהג ונעדכן אותך מיד כשנקבל תשובה."
-                )
-            else:
-                alert = self.alerter.send_alert(
-                    subject=f"פנייה על נהג ללא הזמנה להיום ({today_iso}) — {cust.company_name}",
-                    badge="סוכן וואטסאפ · מיקום נהג",
-                    title="לקוח שואל איפה הנהג / לא קיבל סחורה — אין הזמנה להיום בפורטל",
-                    customer_name=cust.company_name,
-                    customer_number=cust_num,
-                    phone=phone_key,
-                    details=raw_text,
-                    extra_rows=[("תאריך שנבדק", today_iso)],
-                    dry_run=dry_run,
-                )
-                actions.append({"type": "send_office_email", **alert})
-                actions.append(
-                    self._escalate_to_human(phone_key=phone_key, cust=cust, dry_run=dry_run)
-                )
-                reply = "לא מופיעה לנו הזמנה מתוכננת להיום עבורך. העברנו התראה למשרד והם יחזרו אליך בהקדם."
+                    reply = "לא מופיעה לנו הזמנה מתוכננת להיום עבורך. העברנו התראה למשרד והם יחזרו אליך בהקדם."
 
-        elif intent == "delivery_date":
-            today = today_israel_iso()
-            open_orders = [
-                o
-                for o in self.airtable.get_open_delivery_orders(cust_num)
-                if not is_past_delivery_date(o.delivery_date, today)
-            ]
-            if not open_orders:
-                reply = "אין כרגע הזמנות פתוחות שממתינות לאספקה (לא כולל הזמנות שכבר הועמסו, נשלחו או שתאריך האספקה שלהן עבר)."
-            else:
-                lines = [
-                    f"• הזמנה {o.order_number or '—'}: תאריך אספקה {format_iso_date_he(o.delivery_date)}"
-                    for o in open_orders[:5]
+            elif intent == "delivery_date":
+                today = today_israel_iso()
+                open_orders = [
+                    o
+                    for o in self.airtable.get_open_delivery_orders(cust_num)
+                    if not is_past_delivery_date(o.delivery_date, today)
                 ]
-                reply = "מועדי האספקה להזמנות הפתוחות שלך:\n" + "\n".join(lines)
+                if not open_orders:
+                    reply = "אין כרגע הזמנות פתוחות שממתינות לאספקה (לא כולל הזמנות שכבר הועמסו, נשלחו או שתאריך האספקה שלהן עבר)."
+                else:
+                    lines = [
+                        f"• הזמנה {o.order_number or '—'}: תאריך אספקה {format_iso_date_he(o.delivery_date)}"
+                        for o in open_orders[:5]
+                    ]
+                    reply = "מועדי האספקה להזמנות הפתוחות שלך:\n" + "\n".join(lines)
 
-        elif intent == "past_deliveries":
-            shipped_orders = self.airtable.get_shipped_delivery_orders(cust_num)
-            if not shipped_orders:
-                reply = "לא נמצאו הזמנות קודמות שכבר נשלחו או הועמסו עבורך במערכת."
-            else:
-                lines = [
-                    f"• הזמנה {o.order_number or '—'}: {format_iso_date_he(o.delivery_date)}"
-                    for o in shipped_orders[:5]
-                ]
-                reply = "הזמנות אחרונות שנשלחו עבורך:\n" + "\n".join(lines)
+            elif intent == "past_deliveries":
+                shipped_orders = self.airtable.get_shipped_delivery_orders(cust_num)
+                if not shipped_orders:
+                    reply = "לא נמצאו הזמנות קודמות שכבר נשלחו או הועמסו עבורך במערכת."
+                else:
+                    lines = [
+                        f"• הזמנה {o.order_number or '—'}: {format_iso_date_he(o.delivery_date)}"
+                        for o in shipped_orders[:5]
+                    ]
+                    reply = "הזמנות אחרונות שנשלחו עבורך:\n" + "\n".join(lines)
 
-        elif intent == "pallets_count":
-            orders = self.airtable.get_orders_for_customer(cust_num, max_records=30)
-            asks_tomorrow_eff = asks_tomorrow or ("מחר" in raw_text)
-            today = today_israel_iso()
-            tmr = tomorrow_israel_iso()
-            upcoming_orders = [
-                o
-                for o in orders
-                if not is_past_delivery_date(o.delivery_date, today)
-                and not (
-                    not o.delivery_date
-                    and o.status
-                    and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
-                )
-            ]
-            upcoming_orders.sort(key=lambda o: o.delivery_date or "9999-12-31")
-            selected = (
-                [o for o in upcoming_orders if o.delivery_date == tmr]
-                if asks_tomorrow_eff
-                else upcoming_orders[:5]
-            )
-            if not selected:
-                reply = (
-                    f"לא מופיעה כרגע הזמנה לאספקה מחר ({format_iso_date_he(tmr)})."
-                    if asks_tomorrow_eff
-                    else "לא נמצאו כרגע הזמנות פעילות להיום או לימים הקרובים עבורך."
-                )
-            else:
-                lines = []
-                for o in selected:
-                    date_suffix = (
-                        f" ({format_iso_date_he(o.delivery_date)})" if o.delivery_date else ""
+            elif intent == "pallets_count":
+                orders = self.airtable.get_orders_for_customer(cust_num, max_records=30)
+                asks_tomorrow_eff = asks_tomorrow or ("מחר" in raw_text)
+                today = today_israel_iso()
+                tmr = tomorrow_israel_iso()
+                upcoming_orders = [
+                    o
+                    for o in orders
+                    if not is_past_delivery_date(o.delivery_date, today)
+                    and not (
+                        not o.delivery_date
+                        and o.status
+                        and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
                     )
-                    if o.pallets_count is None:
-                        lines.append(
-                            f"• הזמנה {o.order_number or '—'}{date_suffix}: עדיין בהכנה — טרם הוזנה כמות משטחים סופית."
+                ]
+                upcoming_orders.sort(key=lambda o: o.delivery_date or "9999-12-31")
+                selected = (
+                    [o for o in upcoming_orders if o.delivery_date == tmr]
+                    if asks_tomorrow_eff
+                    else upcoming_orders[:5]
+                )
+                if not selected:
+                    reply = (
+                        f"לא מופיעה כרגע הזמנה לאספקה מחר ({format_iso_date_he(tmr)})."
+                        if asks_tomorrow_eff
+                        else "לא נמצאו כרגע הזמנות פעילות להיום או לימים הקרובים עבורך."
+                    )
+                else:
+                    lines = []
+                    for o in selected:
+                        date_suffix = (
+                            f" ({format_iso_date_he(o.delivery_date)})" if o.delivery_date else ""
                         )
-                    else:
-                        lines.append(
-                            f"• הזמנה {o.order_number or '—'} ({format_iso_date_he(o.delivery_date)}): {o.pallets_count} משטחים"
-                        )
-                reply = "\n".join(lines)
+                        if o.pallets_count is None:
+                            lines.append(
+                                f"• הזמנה {o.order_number or '—'}{date_suffix}: עדיין בהכנה — טרם הוזנה כמות משטחים סופית."
+                            )
+                        else:
+                            lines.append(
+                                f"• הזמנה {o.order_number or '—'}{date_suffix}: {o.pallets_count} משטחים"
+                            )
+                    reply = "\n".join(lines)
 
-        else:  # delivery_address
-            orders = self.airtable.get_orders_for_customer(cust_num, max_records=30)
-            today = today_israel_iso()
-            upcoming_orders = [
-                o
-                for o in orders
-                if not is_past_delivery_date(o.delivery_date, today)
-                and not (
-                    not o.delivery_date
-                    and o.status
-                    and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
-                )
-            ]
-            upcoming_orders.sort(key=lambda o: o.delivery_date or "9999-12-31")
-            if not upcoming_orders:
-                reply = "לא נמצאה כרגע הזמנה פעילה להיום או לימים הקרובים בפורטל עבורך."
-            else:
-                target = upcoming_orders[0]
-                addr = ", ".join(p for p in (target.address, target.city) if p)
-                reply = (
-                    f"כתובת המשלוח להזמנה {target.order_number or '—'}: {addr}"
-                    if addr
-                    else f"לא הוזנה כתובת משלוח להזמנה {target.order_number or '—'}."
-                )
+            else:  # delivery_address
+                orders = self.airtable.get_orders_for_customer(cust_num, max_records=30)
+                today = today_israel_iso()
+                upcoming_orders = [
+                    o
+                    for o in orders
+                    if not is_past_delivery_date(o.delivery_date, today)
+                    and not (
+                        not o.delivery_date
+                        and o.status
+                        and o.status in EXCLUDED_OPEN_DELIVERY_STATUSES
+                    )
+                ]
+                upcoming_orders.sort(key=lambda o: o.delivery_date or "9999-12-31")
+                if not upcoming_orders:
+                    reply = "לא נמצאה כרגע הזמנה פעילה להיום או לימים הקרובים בפורטל עבורך."
+                else:
+                    target = upcoming_orders[0]
+                    addr = ", ".join(p for p in (target.address, target.city) if p)
+                    reply = (
+                        f"כתובת המשלוח להזמנה {target.order_number or '—'}: {addr}"
+                        if addr
+                        else f"לא הוזנה כתובת משלוח להזמנה {target.order_number or '—'}."
+                    )
+        except Exception as e:
+            print(f"AIRTABLE PORTAL INTENT ERROR ({intent}, {type(e).__name__}): {e}", flush=True)
+            reply = "לא ניתן היה לשלוף כרגע את נתוני ההזמנות — נא לנסות שוב בעוד רגע."
 
         reply = sanitize_outbound_reply(f"{reply_prefix}{reply}")
         self.store.log_message(phone=phone_key, direction="out", sender="bot", text=reply, intent=intent)
@@ -1068,7 +1182,8 @@ class WhatsAppAgentService:
                     details=raw_text,
                     dry_run=dry_run,
                 )
-                self.store.upsert_conversation(phone_key, mode="human", session_status="human")
+                if not dry_run:
+                    self.store.upsert_conversation(phone_key, mode="human", session_status="human")
                 reply = sanitize_outbound_reply(
                     f"{reply_prefix}כמובן! העברתי את הבקשה שלך למשרד, נציג יחזור אליך בהקדם."
                 )
@@ -1077,6 +1192,7 @@ class WhatsAppAgentService:
                     "ok": True,
                     "ignored": False,
                     "intent": intent,
+                    "escalatedToHuman": True,
                     "sendReply": True,
                     "reply": reply,
                     "media": [],

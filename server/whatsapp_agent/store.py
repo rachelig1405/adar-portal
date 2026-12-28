@@ -18,6 +18,8 @@ class AgentStore:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA busy_timeout=5000")
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -226,8 +228,10 @@ class AgentStore:
         order_numbers: list[str],
     ) -> str:
         with self._lock:
-            cnt = self._conn.execute("SELECT COUNT(*) AS c FROM wa_mss_tickets").fetchone()["c"]
-            ticket_id = f"M{int(cnt) + 1:04d}"
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(CAST(SUBSTR(ticket_id, 2) AS INTEGER)), 0) AS m FROM wa_mss_tickets"
+            ).fetchone()
+            ticket_id = f"M{int(row['m']) + 1:04d}"
             self._conn.execute(
                 "INSERT INTO wa_mss_tickets (ticket_id, customer_phone, customer_name, customer_number, order_numbers, status, created_at) "
                 "VALUES (?, ?, ?, ?, ?, 'open', ?)",

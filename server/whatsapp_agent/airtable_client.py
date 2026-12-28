@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -142,8 +143,17 @@ class AirtablePortalClient:
                 headers={"Authorization": f"Bearer {self.s.airtable_token}"},
                 method="GET",
             )
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data: dict[str, Any] = {}
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code in {429, 500, 502, 503} and attempt == 0:
+                        time.sleep(0.35)
+                        continue
+                    raise
             batch = data.get("records") or []
             records.extend(batch)
             offset = data.get("offset")
@@ -244,8 +254,8 @@ class AirtablePortalClient:
         return orders
 
     
-    def get_customer_chat_status(self, customer_record_id: str) -> str:
-        """קריאת השדה `סטטוס שיחה` מרשומת הלקוח ב-Airtable (ריק = אין שיחה פעילה)."""
+    def get_customer_chat_status(self, customer_record_id: str) -> str | None:
+        """קריאת השדה `סטטוס שיחה` מרשומת הלקוח ב-Airtable (ריק = אין שיחה פעילה; None = שגיאת תקשורת)."""
         if not self.configured or not customer_record_id:
             return ""
 
@@ -264,8 +274,12 @@ class AirtablePortalClient:
             method="GET",
         )
 
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            record = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                record = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            print(f"CUSTOMER CHAT STATUS ERROR ({type(e).__name__}): {e}", flush=True)
+            return None
 
         status = _first_str(
             record.get("fields", {}).get("סטטוס שיחה")
@@ -338,7 +352,10 @@ class AirtablePortalClient:
         if not self.configured:
             return {"ok": False, "reason": "airtable_unconfigured"}
 
-        own_orders = self.get_orders_for_customer(customer_number, max_records=50)
+        try:
+            own_orders = self.get_orders_for_customer(customer_number, max_records=50)
+        except Exception as e:
+            return {"ok": False, "reason": f"airtable_err_{type(e).__name__}"}
         target = next((o for o in own_orders if o.record_id == record_id), None)
         if not target:
             return {"ok": False, "reason": "order_ownership_mismatch"}
@@ -376,6 +393,9 @@ class AirtablePortalClient:
                 pass
             print(f"AIRTABLE NOTE PATCH ERROR ({e.code}): {err_body}", flush=True)
             return {"ok": False, "reason": f"airtable_http_{e.code}", "detail": err_body}
+        except Exception as e:
+            print(f"AIRTABLE NOTE PATCH ERROR ({type(e).__name__}): {e}", flush=True)
+            return {"ok": False, "reason": f"airtable_err_{type(e).__name__}"}
 
     def set_conversation_status(
         self,
@@ -393,7 +413,10 @@ class AirtablePortalClient:
         if not self.configured:
             return {"ok": False, "reason": "airtable_unconfigured"}
 
-        own_orders = self.get_orders_for_customer(customer_number, max_records=50)
+        try:
+            own_orders = self.get_orders_for_customer(customer_number, max_records=50)
+        except Exception as e:
+            return {"ok": False, "reason": f"airtable_err_{type(e).__name__}"}
         if not any(o.record_id == record_id for o in own_orders):
             return {"ok": False, "reason": "order_ownership_mismatch"}
 
@@ -418,6 +441,8 @@ class AirtablePortalClient:
                 return {"ok": 200 <= resp.status < 300, "status": status}
         except urllib.error.HTTPError as e:
             return {"ok": False, "reason": f"airtable_http_{e.code}"}
+        except Exception as e:
+            return {"ok": False, "reason": f"airtable_err_{type(e).__name__}"}
 
     def set_customer_conversation_status(
         self,

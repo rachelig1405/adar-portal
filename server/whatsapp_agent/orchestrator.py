@@ -468,10 +468,11 @@ class WhatsAppAgentService:
             res["sessionStarted"] = is_new_session
             return self._with_classification_meta(res, classification)
 
-        # 6. שאלות אתר / מלאי / צפי / מחירים / הזמנות / חשבוניות -> העברה מאובטחת ל-adar26.co.il
+        # 6. שאלות אתר / מלאי / צפי / מחירים / הזמנות / חשבוניות -> העברה מאובטחת ל-adar26.co.il (כולל הסיווג)
         site_res = self.site_api.ask(
             from_phone=phone_key,
             text=raw_text,
+            intent=intent,
             message_type=message_type,
             image_url=image_url,
             dry_run=dry_run,

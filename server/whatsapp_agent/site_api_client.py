@@ -26,6 +26,7 @@ class SiteApiClient:
         *,
         from_phone: str,
         text: str,
+        intent: str | None = None,
         message_type: str = "text",
         image_url: str | None = None,
         dry_run: bool = False,
@@ -39,7 +40,7 @@ class SiteApiClient:
                 "actions": [],
             }
 
-        payload = {
+        payload: dict[str, Any] = {
             "source": "make",
             "from": from_phone,
             "text": text,
@@ -47,6 +48,8 @@ class SiteApiClient:
             "imageUrl": image_url,
             "dryRun": dry_run,
         }
+        if intent:
+            payload["intent"] = intent
         req = urllib.request.Request(
             self.s.site_api_url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),

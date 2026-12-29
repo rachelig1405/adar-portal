@@ -67,6 +67,8 @@ class SiteApiClient:
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "Adar26-Portal-Agent/1.0",
                 "x-bot-secret": self.s.site_bot_secret,
             },
             method="POST",

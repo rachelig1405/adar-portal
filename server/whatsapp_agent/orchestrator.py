@@ -37,8 +37,8 @@ from .site_api_client import SiteApiClient
 from .store import AgentStore
 from .whatsapp_sender import MetaWhatsAppSender
 
-WELCOME_GREETING_MESSAGE = "היי, כאן מיה הסוכנת הדיגיטלית של אדר 26 במה אוכל לעזור?"
-WELCOME_INTRO_PREFIX = "היי, כאן מיה הסוכנת הדיגיטלית של אדר 26."
+WELCOME_GREETING_MESSAGE = "היי, כאן אדר הסוכנת הדיגיטלית של אדר 26 במה אוכל לעזור?"
+WELCOME_INTRO_PREFIX = "היי, כאן אדר הסוכנת הדיגיטלית של אדר 26."
 ACTIVE_GREETING_REPLY = "היי! במה אוכל לעזור?"
 
 INVOICE_CLARIFICATION_PROMPT = (
@@ -711,7 +711,11 @@ class WhatsAppAgentService:
 
         # בפתיחת שיחה רגילה מסמנים את `סטטוס שיחה` של הלקוח ב-Airtable כ-"אוטומטי"
         # (אם זו פנייה שמעבירה מיד לנציג, הטיפול עצמו יסמן ישירות "נציג" בלי PATCH כפול)
-        will_escalate_immediately = intent in {"issue_or_credit", "allocation_number"}
+        will_escalate_immediately = intent in {
+            "human_agent_request",
+            "issue_or_credit",
+            "allocation_number",
+        }
         if (
             auth_status == "matched"
             and auth_cust is not None
@@ -1072,6 +1076,8 @@ class WhatsAppAgentService:
         flow_action: str
         flow_value: str
 
+        flow_note: str | None = None
+
         if intent == "delivery_approval_yes":
             flow_action = "approval_yes"
             flow_value = "כן"
@@ -1081,6 +1087,39 @@ class WhatsAppAgentService:
             flow_action = "approval_no"
             flow_value = raw_text
             # Make ממשיך את מסלול הכפתור 'לא' (מעדכן Airtable ושולח "לאיזה תאריך תרצה?")
+            reply = None
+        elif delivery_ctx.stage == "awaiting_approval" and intent in {
+            "delivery_hours_reply",
+            "delivery_extra_note",
+        }:
+            # הלקוח ענה כבר בשלב אישור האספקה עם העדפת שעות/הערה לנהג (למשל "שיבוא מוקדם"):
+            # שומרים את ההערה ב-Airtable ומחזירים approval_yes כדי ש-Make יסמן 'כן' באישור אספקה
+            flow_action = "approval_yes"
+            flow_value = "כן"
+            flow_note = raw_text
+            if self.s.enable_airtable_note_write:
+                upd = self.airtable.update_delivery_note_only(
+                    record_id=delivery_ctx.order_record_id,
+                    customer_number=cust.customer_number,
+                    new_note_text=raw_text,
+                    dry_run=dry_run,
+                )
+                actions.append({"type": "update_airtable_delivery_note", **upd})
+            reply = None
+        elif delivery_ctx.stage == "awaiting_approval" and intent == "delivery_reschedule_reply":
+            # הלקוח ביקש תאריך חלופי כבר בהודעת התגובה לאישור האספקה (למשל "תעבירו לרביעי"):
+            # שומרים את התאריך המבוקש בהערות אספקה ומחזירים approval_no כדי ש-Make יסמן 'לא'
+            flow_action = "approval_no"
+            flow_value = raw_text
+            flow_note = raw_text
+            if self.s.enable_airtable_note_write:
+                upd = self.airtable.update_delivery_note_only(
+                    record_id=delivery_ctx.order_record_id,
+                    customer_number=cust.customer_number,
+                    new_note_text=f"תאריך אספקה מבוקש: {raw_text}",
+                    dry_run=dry_run,
+                )
+                actions.append({"type": "update_airtable_delivery_note", **upd})
             reply = None
         elif intent == "delivery_extra_note" or (
             intent == "delivery_hours_reply" and delivery_ctx.stage == "additional_note"
@@ -1127,7 +1166,7 @@ class WhatsAppAgentService:
                 phone=phone_key, direction="out", sender="bot", text=clean_reply, intent=intent
             )
 
-        return {
+        out: dict[str, Any] = {
             "ok": True,
             "ignored": False,
             "intent": intent,
@@ -1142,6 +1181,9 @@ class WhatsAppAgentService:
             "media": [],
             "actions": actions,
         }
+        if flow_note is not None:
+            out["deliveryFlowNote"] = flow_note
+        return out
 
     def _escalate_to_human(
         self,

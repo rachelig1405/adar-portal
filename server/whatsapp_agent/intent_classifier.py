@@ -61,7 +61,7 @@ _SYSTEM_INSTRUCTIONS = """אתה מסווג כוונות (Intent Router) עבו�
 תפקידך להחזיר אך ורק JSON תקין לפי הסכמה, המסווג את ההודעה האחרונה של הלקוח לאחת מ-18 הכוונות המותרות.
 
 הגדרות הכוונות הרגילות של הסוכן:
-0. "greeting": הלקוח שלח ברכה או פנייה ראשונית בלבד ללא שאלה או בקשה עדיין (למשל "היי", "שלום", "בוקר טוב", "מה נשמע", "היי מיה"). חשוב: אם ההודעה כוללת גם ברכה וגם שאלה/בקשה (למשל "היי, מתי מגיע הנהג?") — אל תבחר "greeting", אלא את הכוונה של השאלה עצמה!
+0. "greeting": הלקוח שלח ברכה או פנייה ראשונית בלבד ללא שאלה או בקשה עדיין (למשל "היי", "שלום", "בוקר טוב", "מה נשמע", "היי אדר"). חשוב: אם ההודעה כוללת גם ברכה וגם שאלה/בקשה (למשל "היי, מתי מגיע הנהג?") — אל תבחר "greeting", אלא את הכוונה של השאלה עצמה!
 1. "driver_eta": הלקוח שואל איפה הנהג / המשאית / המשלוח של היום, מתי הנהג מגיע היום, או מדווח שהסחורה/המשלוח טרם הגיעו או מתעכבים היום.
 2. "pallets_count": הלקוח שואל כמה משטחים יש בהזמנה או במשלוח שלו (לא שאלה על מחיר של משטחים!).
 3. "delivery_address": הלקוח שואל לאיזו כתובת / סניף נשלחת ההזמנה או מה כתובת האספקה הרשומה.
@@ -147,13 +147,15 @@ def _expected_delivery_intents(ctx: DeliveryFlowContext | None) -> frozenset[str
     if not ctx:
         return frozenset()
     if ctx.stage == "awaiting_approval":
-        return frozenset({"delivery_approval_yes", "delivery_approval_no"})
+        # לקוח שקיבל תבנית אישור אספקה לעיתים עונה כבר בשלב הראשון בשעות/הערת נהג
+        # (למשל "שיבוא מוקדם", "אחרי 10", "שהנהג יתקשר") או בתאריך חלופי ("תעבירו לרביעי")
+        return DELIVERY_FLOW_INTENTS
     if ctx.stage == "awaiting_hours":
-        return frozenset({"delivery_hours_reply", "delivery_extra_note"})
+        return frozenset({"delivery_hours_reply", "delivery_extra_note", "delivery_reschedule_reply"})
     if ctx.stage == "awaiting_new_date":
         return frozenset({"delivery_reschedule_reply", "delivery_extra_note"})
     if ctx.stage == "additional_note":
-        return frozenset({"delivery_extra_note", "delivery_hours_reply"})
+        return frozenset({"delivery_extra_note", "delivery_hours_reply", "delivery_reschedule_reply"})
     return frozenset()
 
 
@@ -166,15 +168,21 @@ def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> st
         )
     if ctx.stage == "awaiting_approval":
         extra = (
-            "שים לב: יש שיחה פעילה כרגע עם מיה — לכן בחר delivery_approval_yes/no רק אם הלקוח "
+            "שים לב: יש שיחה פעילה כרגע עם הסוכנת אדר — לכן בחר delivery_approval_yes/no רק אם הלקוח "
             "מתייחס במפורש לאישור או דחיית האספקה (כמו 'מאושר', 'מאשר את האספקה', 'לא מתאים בשני')."
             if ctx.has_active_agent_chat
-            else "אין כרגע שיחה פעילה עם מיה — לכן גם תשובה קצרה כמו 'כן', 'מאושר', 'לא', 'אי אפשר' היא תגובה לתבנית אישור האספקה."
+            else "אין כרגע שיחה פעילה עם הסוכנת אדר — לכן גם תשובה קצרה כמו 'כן', 'מאושר', 'לא', 'אי אפשר' היא תגובה לתבנית אישור האספקה."
         )
         return (
             f"\n\nהקשר תבנית אספקה נוכחי: שלב=awaiting_approval להזמנה {ctx.order_number} "
             f"(תאריך אספקה מוצע {ctx.delivery_date_he}). השאלה שנשלחה בתבנית: 'האם מאושר? כן/לא'. "
-            f"{extra} אם הלקוח שואל שאלה רגילה לסוכן (משטחים, מלאי, מחיר, נהג, חשבונית, זיכוי וכו') — "
+            f"{extra} "
+            "חשוב מאוד: אם הלקוח עונה כבר עכשיו עם העדפת שעות או הערה לנהג (למשל 'שיבוא מוקדם', "
+            "'בבוקר בבקשה', 'אחרי 10', 'כן רק שיתקשר לפני', 'להשאיר אצל השומר') — בחר "
+            "delivery_hours_reply או delivery_extra_note (זה נחשב כאישור + שמירת ההערה). "
+            "אם הלקוח מבקש להעביר לתאריך/יום אחר כבר בהודעה הזו (למשל 'תעבירו ליום רביעי', 'עדיף שבוע הבא') — "
+            "בחר delivery_reschedule_reply. "
+            "אם הלקוח שואל שאלה רגילה לסוכן (משטחים, מלאי, מחיר, נהג, חשבונית, זיכוי, נציג וכו') — "
             "בחר את כוונת השאלה הרגילה."
         )
     if ctx.stage == "awaiting_hours":
@@ -182,7 +190,7 @@ def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> st
             f"\n\nהקשר תבנית אספקה נוכחי: שלב=awaiting_hours להזמנה {ctx.order_number} "
             f"(תאריך אספקה {ctx.delivery_date_he}). הלקוח אישר את האספקה ונשאל: "
             "'מהן שעות האספקה הנוחות לך? (8:00-12:00 / 9:00-13:00 / 10:00-14:00 או בהודעה)'. "
-            "אם ההודעה מציינת שעות/חלון זמן/הערת קבלה (למשל 'בין 11 ל-14', 'אחרי 9', 'בבוקר') — "
+            "אם ההודעה מציינת שעות/חלון זמן/הערת קבלה (למשל 'בין 11 ל-14', 'אחרי 9', 'בבוקר', 'שיבוא מוקדם') — "
             "בחר delivery_hours_reply. אם זו שאלה רגילה לסוכן — בחר את כוונת השאלה הרגילה."
         )
     if ctx.stage == "awaiting_new_date":
@@ -198,11 +206,22 @@ def _format_delivery_context_instructions(ctx: DeliveryFlowContext | None) -> st
             f"\n\nהקשר תבנית אספקה נוכחי: שלב=additional_note להזמנה {ctx.order_number} "
             f"(תאריך אספקה {ctx.delivery_date_he}). הלקוח כבר ענה על תבנית האספקה והוזנו הערות. "
             "אם ההודעה הנוכחית היא הערה נוספת לנהג או לאספקה (למשל 'רק שהנהג יתקשר חצי שעה מראש', "
-            "'להיכנס מהשער האחורי', 'להתקשר לפני שמגיעים', 'להשאיר אצל השומר', 'עדכון שעות') — "
+            "'שיבוא מוקדם', 'להיכנס מהשער האחורי', 'להתקשר לפני שמגיעים', 'להשאיר אצל השומר', 'עדכון שעות') — "
             "בחר delivery_extra_note. אם זו שאלה רגילה לסוכן (מלאי, משטחים, מחיר, זיכוי, מתי הנהג מגיע) — "
             "בחר את כוונת השאלה הרגילה."
         )
     return ""
+
+
+_HOURS_FLOW_RE = re.compile(
+    r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*[-–]\s*\d{1,2}|בין\s*\d{1,2}|משעה\s*\d{1,2}|עד\s*שעה|עד\s*\d{1,2}|אחרי\s*\d{1,2}|לפני\s*\d{1,2}|בבוקר|בצהריים|אחה\"?צ|אחר הצהריים|מוקדם|מוקדמ|שיבוא|מאוחר|כל שעה|מתי שנוח)"
+)
+_EXTRA_NOTE_FLOW_RE = re.compile(
+    r"(יתקשר|להתקשר|טלפון לפני|חצי שעה מראש|לפני שמגיע|מראש|שער אחורי|כניסה אחורית|מחסן|שומר|להשאיר|לפרוק|דלת|רמפה|מלגזה|הנהג י|שהנהג)"
+)
+_RESCHEDULE_FLOW_RE = re.compile(
+    r"(\d{1,2}[./-]\d{1,2}|יום\s*(ראשון|שני|שלישי|רביעי|חמישי|שישי)|ראשון|שני|שלישי|רביעי|חמישי|שישי|מחר|מחרתיים|שבוע הבא|בעוד\s*\d+|בחודש הבא)"
+)
 
 
 def _classify_delivery_flow_regex(text: str, ctx: DeliveryFlowContext | None) -> str | None:
@@ -221,10 +240,17 @@ def _classify_delivery_flow_regex(text: str, ctx: DeliveryFlowContext | None) ->
     clean = re.sub(r"[\s!?.,:;\"'״׳\-–—👍👌✅❌❤️🙏]+", " ", t).strip()
 
     if ctx.stage == "awaiting_approval":
+        has_reject = bool(re.search(r"(לא מאשר|לא מתאים|אי אפשר|תדחו|תעבירו|דחיית אספקה|לא נוח|לדחות)", clean))
+        if has_reject and _RESCHEDULE_FLOW_RE.search(t):
+            return "delivery_reschedule_reply"
+        if has_reject:
+            return "delivery_approval_no"
+        if _HOURS_FLOW_RE.search(t):
+            return "delivery_hours_reply"
+        if _EXTRA_NOTE_FLOW_RE.search(t):
+            return "delivery_extra_note"
         if re.search(r"(מאשר|מאושר|מאשרים|כן מאושר|כן בסדר|סגור תודה)", clean):
             return "delivery_approval_yes"
-        if re.search(r"(לא מאשר|לא מתאים|אי אפשר|תדחו|תעבירו|דחיית אספקה|לא נוח)", clean):
-            return "delivery_approval_no"
         if not ctx.has_active_agent_chat:
             if re.fullmatch(r"(כן|כן תודה|אישור|בסדר|בסדר גמור|סגור|מעולה|מצוין|אוקיי|אוקי|ok|yes)", clean):
                 return "delivery_approval_yes"
@@ -233,26 +259,19 @@ def _classify_delivery_flow_regex(text: str, ctx: DeliveryFlowContext | None) ->
         return None
 
     if ctx.stage == "awaiting_hours":
-        if re.search(
-            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*[-–]\s*\d{1,2}|בין\s*\d{1,2}|משעה\s*\d{1,2}|עד\s*שעה|אחרי\s*\d{1,2}|לפני\s*\d{1,2}|בבוקר|בצהריים|אחה\"?צ|כל שעה|מתי שנוח)",
-            t,
-        ):
+        if _HOURS_FLOW_RE.search(t):
             return "delivery_hours_reply"
+        if _EXTRA_NOTE_FLOW_RE.search(t):
+            return "delivery_extra_note"
         return None
 
     if ctx.stage == "awaiting_new_date":
-        if re.search(
-            r"(\d{1,2}[./-]\d{1,2}|יום\s*(ראשון|שני|שלישי|רביעי|חמישי|שישי)|ראשון|שני|שלישי|רביעי|חמישי|שישי|מחר|מחרתיים|שבוע הבא|בעוד\s*\d+|בחודש הבא)",
-            t,
-        ):
+        if _RESCHEDULE_FLOW_RE.search(t):
             return "delivery_reschedule_reply"
         return None
 
     if ctx.stage == "additional_note":
-        if re.search(
-            r"(יתקשר|להתקשר|טלפון לפני|חצי שעה מראש|לפני שמגיע|מראש|שער אחורי|כניסה אחורית|מחסן|שומר|להשאיר|לפרוק|דלת|רמפה|מלגזה|הנהג י|שהנהג)",
-            t,
-        ):
+        if _EXTRA_NOTE_FLOW_RE.search(t) or _HOURS_FLOW_RE.search(t):
             return "delivery_extra_note"
         return None
 

@@ -78,3 +78,32 @@ class MetaWhatsAppSender:
                 "image": image_obj,
             }
         )
+
+    def send_document(
+        self,
+        to: str,
+        document_url: str,
+        filename: str | None = None,
+        caption: str | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        if dry_run or not self.configured:
+            return {
+                "ok": False,
+                "reason": "dry_run" if dry_run else "meta_unconfigured",
+                "to": to,
+            }
+        doc_obj: dict[str, Any] = {"link": document_url}
+        if filename:
+            doc_obj["filename"] = filename[:240]
+        if caption:
+            doc_obj["caption"] = caption[:1000]
+        return self._post_graph(
+            {
+                "messaging_product": "whatsapp",
+                "to": to,
+                "type": "document",
+                "document": doc_obj,
+            }
+        )

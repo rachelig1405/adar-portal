@@ -27,6 +27,10 @@ class SiteApiClient:
         from_phone: str,
         text: str,
         intent: str | None = None,
+        sub_intent: str | None = None,
+        doc_number: str | None = None,
+        date_filter: str | None = None,
+        doc_format: str | None = None,
         message_type: str = "text",
         image_url: str | None = None,
         dry_run: bool = False,
@@ -50,27 +54,27 @@ class SiteApiClient:
         }
         if intent:
             payload["intent"] = intent
+        if sub_intent:
+            payload["subIntent"] = sub_intent
+        if doc_number:
+            payload["docNumber"] = doc_number
+        if date_filter:
+            payload["dateFilter"] = date_filter
+        if doc_format:
+            payload["docFormat"] = doc_format
         req = urllib.request.Request(
             self.s.site_api_url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "AdarPortalWhatsAppAgent/1.0",
                 "x-bot-secret": self.s.site_bot_secret,
             },
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=15) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            err_body = ""
-            try:
-                err_body = e.read().decode("utf-8", errors="ignore")[:300]
-            except Exception:
-                pass
-            print(f"SITE API HTTP ERROR ({e.code}): {err_body}", flush=True)
             return {
                 "ok": False,
                 "reason": f"site_api_http_{e.code}",
@@ -79,7 +83,6 @@ class SiteApiClient:
                 "actions": [],
             }
         except Exception as e:
-            print(f"SITE API ERROR ({type(e).__name__}): {e}", flush=True)
             return {
                 "ok": False,
                 "reason": f"site_api_err_{type(e).__name__}",

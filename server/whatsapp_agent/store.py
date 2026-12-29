@@ -18,8 +18,6 @@ class AgentStore:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA busy_timeout=5000")
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -67,6 +65,10 @@ class AgentStore:
                 self._conn.execute(
                     "ALTER TABLE wa_conversations ADD COLUMN session_status TEXT NOT NULL DEFAULT 'idle'"
                 )
+            if "pending_clarification" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE wa_conversations ADD COLUMN pending_clarification TEXT"
+                )
             self._conn.commit()
 
     def close(self) -> None:
@@ -76,11 +78,20 @@ class AgentStore:
     def get_conversation(self, phone: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(
-                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, "
+                "pending_clarification, last_message_at "
                 "FROM wa_conversations WHERE phone = ?",
                 (phone,),
             ).fetchone()
             return dict(row) if row else None
+
+    def set_pending_clarification(self, phone: str, value: str | None) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE wa_conversations SET pending_clarification = ? WHERE phone = ?",
+                (value, phone),
+            )
+            self._conn.commit()
 
     def upsert_conversation(
         self,
@@ -129,12 +140,15 @@ class AgentStore:
                     "customer_name = COALESCE(?, customer_name), "
                     "customer_number = COALESCE(?, customer_number), "
                     "customer_record_id = COALESCE(?, customer_record_id), "
-                    "mode = ?, session_status = ?, last_message_at = ? WHERE phone = ?",
-                    (customer_name, customer_number, customer_record_id, eff_mode, eff_session, eff_ts, phone),
+                    "mode = ?, session_status = ?, "
+                    "pending_clarification = CASE WHEN ? = 'human' THEN NULL ELSE pending_clarification END, "
+                    "last_message_at = ? WHERE phone = ?",
+                    (customer_name, customer_number, customer_record_id, eff_mode, eff_session, eff_mode, eff_ts, phone),
                 )
             self._conn.commit()
             row = self._conn.execute(
-                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, "
+                "pending_clarification, last_message_at "
                 "FROM wa_conversations WHERE phone = ?",
                 (phone,),
             ).fetchone()
@@ -164,12 +178,13 @@ class AgentStore:
     def mark_conversation_idle(self, phone: str) -> dict[str, Any] | None:
         with self._lock:
             self._conn.execute(
-                "UPDATE wa_conversations SET mode = 'auto', session_status = 'idle' WHERE phone = ?",
+                "UPDATE wa_conversations SET mode = 'auto', session_status = 'idle', pending_clarification = NULL WHERE phone = ?",
                 (phone,),
             )
             self._conn.commit()
             row = self._conn.execute(
-                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, last_message_at "
+                "SELECT phone, customer_name, customer_number, customer_record_id, mode, session_status, "
+                "pending_clarification, last_message_at "
                 "FROM wa_conversations WHERE phone = ?",
                 (phone,),
             ).fetchone()
@@ -228,10 +243,8 @@ class AgentStore:
         order_numbers: list[str],
     ) -> str:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT COALESCE(MAX(CAST(SUBSTR(ticket_id, 2) AS INTEGER)), 0) AS m FROM wa_mss_tickets"
-            ).fetchone()
-            ticket_id = f"M{int(row['m']) + 1:04d}"
+            cnt = self._conn.execute("SELECT COUNT(*) AS c FROM wa_mss_tickets").fetchone()["c"]
+            ticket_id = f"M{int(cnt) + 1:04d}"
             self._conn.execute(
                 "INSERT INTO wa_mss_tickets (ticket_id, customer_phone, customer_name, customer_number, order_numbers, status, created_at) "
                 "VALUES (?, ?, ?, ?, ?, 'open', ?)",

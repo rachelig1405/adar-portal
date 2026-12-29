@@ -146,9 +146,18 @@ def create_whatsapp_agent_router(
             from_phone=from_phone, text=text, message_type=msg_type
         )
         if not res.get("ignored") and res.get("sendReply") and cfg.meta_send_configured:
-            if res.get("media"):
-                first = res["media"][0]
-                svc.sender.send_image(from_phone, first["url"], first.get("caption"))
+            for item in res.get("media") or []:
+                if not isinstance(item, dict) or not item.get("url"):
+                    continue
+                if item.get("type") == "document":
+                    svc.sender.send_document(
+                        from_phone,
+                        item["url"],
+                        filename=item.get("filename"),
+                        caption=item.get("caption"),
+                    )
+                else:
+                    svc.sender.send_image(from_phone, item["url"], item.get("caption"))
             if res.get("reply"):
                 svc.sender.send_text(from_phone, res["reply"])
         return res
